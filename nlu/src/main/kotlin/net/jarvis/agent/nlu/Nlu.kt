@@ -10,8 +10,8 @@ import java.time.ZoneId
 class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
 
     private val yesWords = setOf("да", "ага", "угу", "верно", "подтверждаю", "делай", "давай", "хорошо")
-    private val noWords = setOf("нет")
-    private val cancelWords = setOf("отмена", "стоп", "отмени", "прекрати", "подожди", "не надо", "не делай")
+    private val noWords = setOf("нет", "не делай")
+    private val cancelWords = setOf("отмена", "стоп", "отмени", "прекрати", "подожди", "не надо")
 
     private val knownFirstWords = listOf(
         "поставь", "установи", "заведи", "создай", "добавь", "включи", "выключи", "отключи", "покажи",
@@ -24,6 +24,10 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "wifi", "журнал", "автоповорот", "яркость", "громкость", "заряд", "батарея", "батареи",
         "напомнить", "позвонить", "записать", "удалить", "включить", "выключить", "отключить",
         "поставить", "установить", "сделать", "показать", "отменить",
+        "дополни", "допиши", "перенеси", "отложи", "отметь", "найди", "поищи", "посчитай",
+        "вычисли", "экспортируй", "выгрузи", "заблокируй", "начни", "подключи",
+        "закрой", "переключись", "исправь", "прочитай", "очисти", "внеси", "положи", "повтори",
+        "скажи", "почему", "свободен", "построй", "запусти",
     )
 
     private val alarmDisable = Regex("^(?:отключи|выключи|убери|отмени|сними)\\s+(?:все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
@@ -59,16 +63,6 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
 
     private val rotation = Regex("^(включи|выключи)\\s+автоповорот.*$")
 
-    private class Ctx(val text: String, val confidence: Double, val now: LocalDateTime) {
-        val tokens: List<String> = text.split(" ").filter { it.isNotBlank() }
-
-        fun command(toolId: String, slots: Map<String, Slot>): ParseResult.Command =
-            ParseResult.Command(ParsedCommand(toolId, slots, confidence))
-
-        fun clarify(question: String, vararg missing: String): ParseResult.NeedsClarification =
-            ParseResult.NeedsClarification(question, missing.toList(), confidence)
-    }
-
     fun parse(rawText: String, asrConfidence: Double = 1.0): ParseResult {
         val raw = rawText.trim()
         if (raw.isEmpty()) return ParseResult.NotUnderstood(raw, 0.0)
@@ -82,7 +76,12 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         val ctx = Ctx(text, minOf(parseConfidence, asrConfidence), now())
         return matchAnswer(ctx)
             ?: matchMeta(ctx)
+            ?: AgentCommands.match(ctx)
             ?: matchCancel(ctx)
+            ?: TaskCommands.match(ctx)
+            ?: ListCommands.match(ctx)
+            ?: NoteExtraCommands.match(ctx)
+            ?: ReminderCommands.match(ctx)
             ?: matchAlarm(ctx)
             ?: matchTimer(ctx)
             ?: matchReminder(ctx)

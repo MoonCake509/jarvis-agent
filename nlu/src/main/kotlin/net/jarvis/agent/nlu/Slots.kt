@@ -22,6 +22,10 @@ sealed class ParseResult {
     data class Command(val command: ParsedCommand) : ParseResult()
     data class ConfirmationAnswer(val answer: AnswerKind, val confidence: Double) : ParseResult()
     data class Meta(val kind: MetaKind, val confidence: Double) : ParseResult()
+
+    /** «Исправь: не Елена, а Ольга»: правка ожидающего подтверждения. */
+    data class Correction(val from: String, val to: String, val confidence: Double) : ParseResult()
+
     data class NeedsClarification(val question: String, val missing: List<String>, val confidence: Double) : ParseResult()
     data class NotUnderstood(val text: String, val confidence: Double) : ParseResult()
 }

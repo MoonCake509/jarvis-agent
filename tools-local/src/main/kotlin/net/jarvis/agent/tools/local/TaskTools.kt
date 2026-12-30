@@ -181,6 +181,10 @@ class TaskListTool(
                 val due = task.dueAtMillis
                 !task.done && due != null && at(due).toLocalDate() == today
             }
+            "tomorrow" -> all.filter { task ->
+                val due = task.dueAtMillis
+                !task.done && due != null && at(due).toLocalDate() == today.plusDays(1)
+            }
             "all" -> all
             else -> all.filter { !it.done }
         }
@@ -204,12 +208,14 @@ class TaskListTool(
 
     private fun title(scope: String): String = when (scope) {
         "today" -> "Задачи на сегодня"
+        "tomorrow" -> "Задачи на завтра"
         "all" -> "Все задачи"
         else -> "Невыполненные задачи"
     }
 
     private fun emptyTitle(scope: String): String = when (scope) {
         "today" -> "Задач на сегодня нет."
+        "tomorrow" -> "Задач на завтра нет."
         "all" -> "Задач нет."
         else -> "Невыполненных задач нет."
     }
@@ -311,11 +317,16 @@ class TaskRescheduleTool(private val store: LocalStore) : Tool, Clarifiable {
 }
 
 /** Удаление задачи: уровень 3, обратное действие для создания. */
-class TaskDeleteTool(private val store: LocalStore) : Tool {
+class TaskDeleteTool(private val store: LocalStore) : Tool, Clarifiable {
+
+    private var deletedId: Long? = null
 
     override val spec = ToolSpec(
         id = "task.delete",
-        args = ArgsSchema.of(ArgField("id", ArgType.NUMBER)),
+        args = ArgsSchema.of(
+            ArgField("id", ArgType.NUMBER, required = false),
+            ArgField("selector", ArgType.TEXT, required = false),
+        ),
         level = { _, _ -> 3 },
         offline = true,
         allowedWhenLocked = false,
@@ -324,19 +335,60 @@ class TaskDeleteTool(private val store: LocalStore) : Tool {
         category = ToolCategory.NOTES,
     )
 
-    override fun describe(args: Args): String = "удалить задачу"
+    override fun describe(args: Args): String {
+        val selector = args.text("selector")
+        return if (selector != null) "удалить задачу «" + selector + "»" else "удалить задачу"
+    }
+
+    override suspend fun clarify(args: Args): Clarification? {
+        if (args.has("id")) return null
+        val targets = resolve(args)
+        return when {
+            targets.isEmpty() -> Clarification("Задач нет: удалять нечего.")
+            targets.size > 1 -> {
+                val options = targets.take(4).map { it.text }
+                Clarification(
+                    "Какую задачу удалить? Их " + targets.size + ": " + options.joinToString("; ") + ".",
+                    options,
+                )
+            }
+            else -> null
+        }
+    }
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
         val id = args.number("id")
-            ?: return ToolResult(ok = false, message = "Не понял, какую задачу удалить.", failure = "no_id")
-        val task = store.task(id)
-            ?: return ToolResult(ok = false, message = "Такой задачи нет.", failure = "not_found")
-        store.removeTask(id)
+        val task: TaskItem
+        if (id != null) {
+            task = store.task(id)
+                ?: return ToolResult(ok = false, message = "Такой задачи нет.", failure = "not_found")
+        } else {
+            val targets = resolve(args)
+            if (targets.size != 1) {
+                return ToolResult(ok = false, message = "Не понял, какую задачу удалить.", failure = "no_id")
+            }
+            task = targets[0]
+        }
+        store.removeTask(task.id)
+        deletedId = task.id
         return ToolResult(ok = true, message = "Задача удалена: " + task.text + ".")
     }
 
     override suspend fun verify(args: Args): Boolean {
-        val id = args.number("id") ?: return false
+        val id = args.number("id") ?: deletedId ?: return false
         return store.task(id) == null
+    }
+
+    /** Задачи, подходящие под название; без названия — все невыполненные. */
+    private suspend fun resolve(args: Args): List<TaskItem> {
+        val id = args.number("id")
+        if (id != null) return listOfNotNull(store.task(id))
+        val open = store.tasks().filter { !it.done }
+        val selector = args.text("selector")
+        if (selector != null) {
+            val key = selector.lowercase()
+            return open.filter { it.text.lowercase().contains(key) }
+        }
+        return open
     }
 }
