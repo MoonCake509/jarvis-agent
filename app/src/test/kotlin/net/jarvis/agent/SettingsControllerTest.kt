@@ -32,7 +32,7 @@ class SettingsControllerTest {
 
         val state = settings.state()
 
-        assertEquals(harness.registry.size(), state.toolCount)
+        assertEquals(harness.registry.all().count { it.spec.announced }, state.toolCount)
         assertTrue(state.tools.isNotEmpty())
         assertTrue(state.tools.any { it.startsWith("устройство — ") })
         assertEquals(listOf("ru-RU-x-voice1", "ru-RU-x-voice2"), state.voices)

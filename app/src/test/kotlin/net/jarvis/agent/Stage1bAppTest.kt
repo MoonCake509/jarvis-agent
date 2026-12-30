@@ -73,7 +73,9 @@ class Stage1bAppTest {
         val reply = harness.say("Что ты умеешь")
 
         assertTrue(reply is AgentReply.Done)
-        assertTrue((reply as AgentReply.Done).message.contains("Умею " + harness.registry.size() + " команд"))
+        val announced = harness.registry.all().count { it.spec.announced }
+        assertTrue((reply as AgentReply.Done).message.contains("Умею " + announced + " команд"))
+        assertTrue(announced < harness.registry.size())
     }
 
     @Test
@@ -84,6 +86,20 @@ class Stage1bAppTest {
 
         assertTrue(reply is AgentReply.Done)
         assertTrue((reply as AgentReply.Done).message.contains("Раздел «устройство»"))
+    }
+
+    @Test
+    fun removeAlarmAsksYesThenDeletes() {
+        val harness = Harness()
+        harness.say("Поставь будильник на 8:25")
+
+        val ask = harness.say("Удали будильник на 8:25")
+        assertTrue(ask is AgentReply.AskConfirmation)
+        assertEquals(3, (ask as AgentReply.AskConfirmation).level)
+
+        val done = harness.answer(ConfirmationAnswer.YES)
+        assertTrue(done is AgentReply.Done)
+        assertTrue(runBlocking { harness.store.alarms() }.isEmpty())
     }
 
     @Test

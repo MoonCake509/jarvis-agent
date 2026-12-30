@@ -28,7 +28,8 @@ class SettingsController(
 
     fun state(): SettingsUiState {
         val saved = store.load()
-        val tools = registry.all()
+        val announced = registry.all().filter { it.spec.announced }
+        val tools = announced
             .groupBy { it.spec.category }
             .entries
             .sortedBy { it.key }
@@ -40,7 +41,7 @@ class SettingsController(
             strictMode = gateConfig.strict,
             exportFolder = saved.exportFolder,
             tools = tools,
-            toolCount = registry.size(),
+            toolCount = announced.size,
         )
     }
 
