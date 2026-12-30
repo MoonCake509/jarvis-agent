@@ -1,0 +1,242 @@
+package net.jarvis.agent.assistant
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import net.jarvis.agent.bridge.IntentFactory
+import net.jarvis.agent.bridge.SummaryProvider
+import net.jarvis.agent.bridge.SummaryUi
+import net.jarvis.agent.core.Agent
+import net.jarvis.agent.core.AgentReply
+import net.jarvis.agent.core.Clock
+import net.jarvis.agent.core.ConfirmMode
+import net.jarvis.agent.core.ConfirmationAnswer
+import net.jarvis.agent.core.DeviceState
+import net.jarvis.agent.core.Journal
+import net.jarvis.agent.core.JournalEntry
+import net.jarvis.agent.core.MetaKind
+import net.jarvis.agent.core.SystemClock
+import net.jarvis.agent.core.Utterance
+import net.jarvis.agent.nlu.Nlu
+import net.jarvis.agent.voice.ListeningSession
+import net.jarvis.agent.voice.SpeechToText
+import net.jarvis.agent.voice.TextToSpeech
+
+/** Подтверждение, которое ждёт ответа: что прочитано вслух и до какого момента. */
+data class ConfirmationUi(
+    val utteranceId: String,
+    val prompt: String,
+    val level: Int,
+    val mode: ConfirmMode,
+    val deadlineMillis: Long,
+)
+
+data class AssistantUiState(
+    val listening: Boolean = false,
+    val partial: String = "",
+    val result: String = "",
+    val undoAvailable: Boolean = false,
+    val confirmation: ConfirmationUi? = null,
+    val summary: SummaryUi = SummaryUi("Ничего не запланировано", emptyList(), emptyList()),
+    val detailsExpanded: Boolean = false,
+    val journal: List<JournalEntry> = emptyList(),
+)
+
+/**
+ * Голосовая петля: кнопка → распознавание → разбор → гейт → инструмент →
+ * проверка → журнал → ответ вслух. Android здесь нет, только интерфейсы,
+ * поэтому тот же класс проверяется сквозными тестами.
+ *
+ * Кнопки на экране вызывают обычные функции, а работа с агентом идёт
+ * в переданной области корутин.
+ */
+class AssistantController(
+    private val agent: Agent,
+    private val nlu: Nlu,
+    private val factory: IntentFactory,
+    private val stt: SpeechToText,
+    private val tts: TextToSpeech,
+    private val journal: Journal,
+    private val summary: SummaryProvider,
+    private val deviceState: () -> DeviceState,
+    private val scope: CoroutineScope,
+    private val clock: Clock = SystemClock,
+) {
+
+    private val _state = MutableStateFlow(AssistantUiState())
+    val state: StateFlow<AssistantUiState> = _state.asStateFlow()
+
+    private var counter = 0L
+    private var confirmationJob: Job? = null
+
+    private val session = ListeningSession(
+        onPhrase = { text, confidence -> submit(text, confidence) },
+        onProblem = { message -> show(message) },
+    )
+
+    init {
+        scope.launch {
+            stt.events.collect { event ->
+                session.accept(event)
+                _state.update { it.copy(partial = session.partial) }
+            }
+        }
+        scope.launch { refresh() }
+    }
+
+    /** Удержание кнопки голоса: начинаем слушать. */
+    fun startListening() {
+        tts.stop()
+        session.reset()
+        _state.update { it.copy(listening = true, partial = "") }
+        stt.start()
+    }
+
+    /** Отпустили кнопку: фраза досказывается и уходит агенту. */
+    fun stopListening() {
+        stt.stop()
+        _state.update { it.copy(listening = false) }
+    }
+
+    fun stopVoice() {
+        tts.stop()
+        stt.cancel()
+        session.reset()
+        _state.update { it.copy(listening = false, partial = "") }
+    }
+
+    fun isIdle(): Boolean = !stt.listening && agent.pendingConfirmation() == null
+
+    /** Фраза владельца: разбор, гейт, выполнение, ответ. */
+    fun submit(text: String, confidence: Double = 1.0) {
+        val phrase = text.trim()
+        if (phrase.isEmpty()) return
+        counter += 1
+        val utteranceId = "u-" + clock.nowMillis() + "-" + counter
+        scope.launch {
+            val parsed = nlu.parse(phrase, confidence)
+            val utterance = factory.toUtterance(parsed, phrase, utteranceId)
+            applyReply(agent.handle(utterance, deviceState()))
+        }
+    }
+
+    fun answerYes() = answer(ConfirmationAnswer.YES, "да")
+
+    fun answerNo() = answer(ConfirmationAnswer.NO, "нет")
+
+    fun undo() {
+        counter += 1
+        val utteranceId = "u-" + clock.nowMillis() + "-" + counter
+        val phrase = "отмени последнее действие"
+        scope.launch {
+            applyReply(agent.handle(Utterance.Meta(utteranceId, phrase, MetaKind.UNDO_LAST), deviceState()))
+        }
+    }
+
+    fun toggleDetails() {
+        _state.update { it.copy(detailsExpanded = !it.detailsExpanded) }
+    }
+
+    private fun answer(answer: ConfirmationAnswer, phrase: String) {
+        val pending = agent.pendingConfirmation() ?: return
+        confirmationJob?.cancel()
+        scope.launch {
+            applyReply(agent.handle(Utterance.Answer(pending.intent.utteranceId, phrase, answer), deviceState()))
+        }
+    }
+
+    private fun applyReply(reply: AgentReply) {
+        when (reply) {
+            is AgentReply.AskConfirmation -> {
+                val utteranceId = agent.pendingConfirmation()?.intent?.utteranceId ?: ""
+                _state.update {
+                    it.copy(
+                        listening = false,
+                        partial = "",
+                        result = "",
+                        undoAvailable = false,
+                        confirmation = ConfirmationUi(
+                            utteranceId = utteranceId,
+                            prompt = reply.prompt,
+                            level = reply.level,
+                            mode = reply.mode,
+                            deadlineMillis = reply.deadlineMillis,
+                        ),
+                    )
+                }
+                speak(reply.prompt)
+                scheduleConfirmation(utteranceId, reply.deadlineMillis)
+            }
+            is AgentReply.Done -> show(reply.message, reply.undoAvailable)
+            is AgentReply.AskAgain -> show(reply.message)
+            is AgentReply.Refused -> show(reply.message)
+            is AgentReply.Cancelled -> show(reply.message)
+            is AgentReply.Failed -> show(reply.message)
+            is AgentReply.Repeated -> show(reply.message)
+            is AgentReply.Nothing -> show(reply.message)
+        }
+        scope.launch { refresh() }
+    }
+
+    /**
+     * Окно подтверждения закрывается само: на уровне 2 тишина означает согласие,
+     * на уровне 3 — отмену. Ответ владельца приходит раньше и снимает ожидание,
+     * поэтому к дедлайну подтверждения может уже не быть.
+     */
+    private fun scheduleConfirmation(utteranceId: String, deadlineMillis: Long) {
+        confirmationJob?.cancel()
+        confirmationJob = scope.launch {
+            val wait = deadlineMillis - clock.nowMillis()
+            if (wait > 0L) delay(wait)
+            val reply = agent.expire(utteranceId, deviceState()) ?: return@launch
+            applyReply(reply)
+        }
+    }
+
+    private fun show(message: String, undoAvailable: Boolean = false) {
+        confirmationJob?.cancel()
+        _state.update {
+            it.copy(
+                listening = false,
+                partial = "",
+                result = message,
+                undoAvailable = undoAvailable,
+                confirmation = null,
+            )
+        }
+        speak(message)
+    }
+
+    private fun speak(text: String) {
+        if (text.isBlank()) return
+        tts.speak(text)
+    }
+
+    private suspend fun refresh() {
+        val built = try {
+            summary.build()
+        } catch (e: Exception) {
+            null
+        }
+        val entries = try {
+            journal.recent(JOURNAL_LIMIT)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        _state.update { current ->
+            current.copy(
+                summary = built ?: current.summary,
+                journal = entries,
+            )
+        }
+    }
+
+    private companion object {
+        const val JOURNAL_LIMIT = 50
+    }
+}
