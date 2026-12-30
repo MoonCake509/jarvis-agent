@@ -478,3 +478,70 @@ adb shell appops set net.jarvis.agent MANAGE_EXTERNAL_STORAGE allow
 ```bat
 R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
 ```
+
+## Блок 5: сервер, тесты и APK
+
+Раздел описывает состояние после блока 5 (этап 4: данные, аналитика и сервер). Разделы выше относятся к блокам 0–4.
+
+### Сервер
+
+```bat
+cd /d R:\jarvis-agent\server
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m jarvis_server
+```
+
+Сервер слушает `127.0.0.1:8150` (порт свободен: 8125, 8130, 8145–8147 заняты чужими проектами). Токен — `JARVIS_TOKEN` или `data/token.txt`. Проверка: `GET /api/v1/auth/check` с заголовком `Authorization: Bearer <токен>` — 200, с неверным токеном — 403, без заголовка — 401.
+
+На Linux: `python3.12 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt && .venv/bin/python -m jarvis_server`. Развёртывание на VPS (systemd, `/etc/jarvis/env`, TLS-прокси на 443) описано в `server/README.md`; в блоке не выполнялось.
+
+### Тесты Android
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test
+```
+
+Число тестов после блока 5 (`gradle.bat test`, падений 0):
+
+| Модуль | Разных тестов | Прогонов | Наборов |
+| --- | --- | --- | --- |
+| core | 132 | 264 | 10 |
+| nlu | 357 | 714 | 7 |
+| tools-local | 85 | 170 | 3 |
+| tools-system | 253 | 506 | 7 |
+| tools-a11y | 240 | 480 | 20 |
+| voice | 9 | 18 | 1 |
+| llm | 43 | 86 | 3 |
+| telegram | 49 | 98 | 2 |
+| server-api | 50 | 100 | 2 |
+| tools-server | 116 | 232 | 5 |
+| app | 184 | 368 | 11 |
+| Итого | 1518 | 3036 | 71 |
+
+Каждый тест выполняется дважды — в debug и release, поэтому 3036 прогонов — это 1518 разных тестов в 71 наборе (142 файла отчётов). Отчёты: `build\reports\tests`, XML — в `build\test-results`.
+
+### APK блока 5
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
+```
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk |
+| Размер | 25 267 708 байт |
+| SHA-256 | 26E7E37EE145A613ED061C1137DAB35BB52724F8DD620A4F4BFE8BDC75A95314 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 5 / 0.5.0-block5 |
+| minSdk / targetSdk | 30 / 35 |
+
+Новые внешние зависимости Android-части в блоке 5 не добавлялись: клиент сервера работает на `java.net.http`, вложения сохраняются через MediaStore. Установка на телефон не проверялась: устройство не подключалось.
+
+### Экраны аналитики
+
+Прототипы ключевого экрана: `design/finance-1.html`, `design/finance-2.html`, `design/finance-3.html` и скриншоты `design/finance-1.png`, `design/finance-2.png`, `design/finance-3.png` (Chrome headless, кадр 390×844, DPR 2, размер PNG 780×1688). Реализация — `app/src/main/kotlin/net/jarvis/agent/ui/analytics/`.
