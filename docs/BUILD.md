@@ -617,3 +617,71 @@ R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
 R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
 R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
 ```
+
+## Блок 7: релиз 1.0.0
+
+Раздел описывает состояние после блока 7 (релиз). Разделы выше относятся к блокам 0–6.
+
+### Тесты
+
+Android:
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test --rerun-tasks
+```
+
+Вывод: `BUILD SUCCESSFUL in 2m 56s`, 507 задач. По XML-отчётам `build\test-results`: 2059 разных тестов, 4118 прогонов, 91 набор, 182 файла отчётов, 0 падений. Разбивка по модулям — в таблице блока 6, числа не изменились.
+
+Сервер:
+
+```bat
+cd /d R:\jarvis-agent\server
+.venv\Scripts\python.exe -m pytest
+```
+
+Вывод: код возврата 0. По JUnit-отчёту (`--junitxml`): 409 тестов, 0 падений, 0 ошибок, 0 пропусков, 891 с. Итоговой строки `passed` в консоли нет: в `pyproject.toml` уже прописан `addopts = "-q"`, а второй `-q` в командной строке её скрывает.
+
+### Релизная сборка
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat :app:assembleRelease
+```
+
+Ключ подписи — `R:\jarvis-keys\jarvis-release.jks`; путь и пароли лежат в `keystore.properties` (в `.gitignore`). Без ключа сборка падает; debug-подпись — только с `-Pjarvis.allowDebugReleaseSigning=true`. Минификация — только с `-Pjarvis.minify=true` (ADR-072).
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\release\app-release.apk |
+| Копия в репозитории | releases\jarvis-1.0.0.apk |
+| Размер | 21 419 570 байт |
+| SHA-256 | 4F55C6890BCD68B62A3FC803045B3FA1599904309A339ED99F85DF15A08C76B6 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 7 / 1.0.0 |
+| minSdk / targetSdk | 30 / 35 |
+| Подпись | CN=Jarvis Release, OU=Owner, O=Jarvis, C=RU; SHA-256 сертификата c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae |
+
+Сборка с минификацией (`-Pjarvis.minify=true`) проходит: `minifyReleaseWithR8` и `shrinkReleaseRes` отработали, APK 4 789 539 байт, `BUILD SUCCESSFUL`. На устройстве такая сборка не запускалась, поэтому в релиз не попала.
+
+### Проверка артефакта
+
+```bat
+R:\Android\sdk\build-tools\35.0.0\aapt2.exe dump badging R:\jarvis-agent\releases\jarvis-1.0.0.apk
+R:\Android\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs R:\jarvis-agent\releases\jarvis-1.0.0.apk
+```
+
+Вывод: `package: name='net.jarvis.agent' versionCode='7' versionName='1.0.0'`, `minSdkVersion:'30'`, `targetSdkVersion:'35'`; `apksigner verify` — код 0, подписал CN=Jarvis Release.
+
+### Установка на телефон
+
+Телефон не подключался: `adb devices` пуст. Установка и приёмка — в `docs/DEVICE-ACCEPTANCE.md`:
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\releases\jarvis-1.0.0.apk
+R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
+```
