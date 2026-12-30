@@ -367,6 +367,37 @@ class NluSystemTest {
         assertEquals("2 плюс 2", text(command("Посчитай два плюс два"), "expression"))
     }
 
+    // --- неоднозначные формулировки каталога ---
+
+    @Test
+    fun eitherWayToggleAsksDirection() {
+        for (phrase in listOf(
+            "Включи или выключи Wi-Fi",
+            "Включи или выключи Bluetooth",
+            "Включи или выключи режим полёта",
+            "Включи или выключи точку доступа",
+            "Включи или выключи NFC",
+            "Включи или выключи геолокацию",
+            "Включи или выключи энергосбережение",
+            "Включи или выключи тёмную тему",
+            "Включи или выключи автоповорот экрана",
+        )) {
+            assertTrue("ожидалось уточнение: " + phrase, asksAgain(phrase))
+        }
+    }
+
+    @Test
+    fun eitherWayUnknownTargetIsNotUnderstood() {
+        assertTrue(nlu.parse("Включи или выключи режим сна") is ParseResult.NotUnderstood)
+        assertTrue(nlu.parse("Включи или выключи режим «Работа»") is ParseResult.NotUnderstood)
+    }
+
+    @Test
+    fun reminderCancelIsRecognised() {
+        assertEquals("reminder.cancel", command("Отмени напоминание").toolId)
+        assertEquals("reminder.cancel", command("Отмени все напоминания").toolId)
+    }
+
     // --- регрессия ---
 
     @Test

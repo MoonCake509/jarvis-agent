@@ -7,7 +7,11 @@ internal object ReminderCommands {
         "^(?:отложи|перенеси|сдвинь)\\s+(все\\s+)?напоминани(?:я|е|ю|й)(?:\\s+на\\s+(.+))?$",
     )
 
+    /** «Отмени напоминание»: какое именно — агент выберет сам или переспросит. */
+    private val cancel = Regex("^(?:отмени|убери|удали|сотри)\\s+(?:все\\s+)?напоминани(?:я|е|ю|й)$")
+
     fun match(c: Ctx): ParseResult? {
+        if (cancel.matches(c.text)) return c.command("reminder.cancel")
         val match = snooze.find(c.text) ?: return null
         val tail = match.groupValues[2].trim()
         val millis = DurationParser.parse(if (tail.isEmpty()) c.text else tail)

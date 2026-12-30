@@ -24,6 +24,26 @@ internal object SystemCommands {
 
     private val dnd = Regex("^(включи|выключи|отключи)\\s+(?:режим\\s+)?не\\s+беспокоить(?:\\s+(.*))?$")
 
+    /** «Включи или выключи X»: направление не названо — агент переспрашивает. */
+    private val eitherWay = Regex("^включи\\s+или\\s+выключи\\s+(.+)$")
+
+    private val eitherWayNames = mapOf(
+        "wifi" to "Wi-Fi",
+        "bluetooth" to "Bluetooth",
+        "блютуз" to "Bluetooth",
+        "блютус" to "Bluetooth",
+        "режим полета" to "режим полёта",
+        "точку доступа" to "точку доступа",
+        "раздачу интернета" to "точку доступа",
+        "nfc" to "NFC",
+        "геолокацию" to "геолокацию",
+        "геопозицию" to "геолокацию",
+        "энергосбережение" to "энергосбережение",
+        "темную тему" to "тёмную тему",
+        "автоповорот" to "автоповорот",
+        "автоповорот экрана" to "автоповорот экрана",
+    )
+
     private val memory = Regex("^(?:сколько\\s+(?:свободной\\s+)?памяти|покажи\\s+(?:свободную\\s+)?память)")
     private val version = Regex("^(?:какая\\s+версия\\s+(?:android|андроид[а]?)|покажи\\s+версию\\s+(?:android|андроид[а]?))")
 
@@ -76,6 +96,10 @@ internal object SystemCommands {
             ?: matchApps(c)
 
     private fun matchToggles(c: Ctx): ParseResult? {
+        eitherWay.find(c.text)?.let { match ->
+            val name = eitherWayNames[match.groupValues[1].trim()] ?: return null
+            return c.clarify("Включить или выключить " + name + "?", "направление")
+        }
         for (toggle in toggles) {
             val match = toggle.pattern.find(c.text) ?: continue
             val on = match.groupValues[1] == "включи"

@@ -87,6 +87,39 @@ class NluTest {
     }
 
     @Test
+    fun alarmRemoveReadsTimeAndAll() {
+        val bare = command("удали будильник")
+        assertEquals("alarm.remove", bare.toolId)
+        assertTrue(bare.slots.isEmpty())
+
+        val at = command("удали будильник на 8:25")
+        assertEquals("alarm.remove", at.toolId)
+        assertEquals(8L, number(at, "hour"))
+        assertEquals(25L, number(at, "minute"))
+
+        val all = command("удали все будильники")
+        assertEquals("alarm.remove", all.toolId)
+        assertTrue(flag(all, "all"))
+    }
+
+    @Test
+    fun alarmEnableAllIsNotCreate() {
+        val c = command("включи все будильники")
+        assertEquals("alarm.enable", c.toolId)
+        assertTrue(flag(c, "all"))
+    }
+
+    @Test
+    fun ideaWithoutTextAsksWhatToWrite() {
+        val result = nlu.parse("запиши идею голосом и сохрани")
+        assertTrue(result is ParseResult.NeedsClarification)
+
+        val c = command("запиши идею перенести отпуск")
+        assertEquals("note.create", c.toolId)
+        assertEquals("перенести отпуск", text(c, "text"))
+    }
+
+    @Test
     fun timerCreateReadsDuration() {
         val c = command("таймер на 15 минут")
         assertEquals(15L * 60_000L, number(c, "durationMillis"))

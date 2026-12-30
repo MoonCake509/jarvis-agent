@@ -37,6 +37,9 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
     private val alarmList = Regex("^(?:покажи|какие|что|выведи|открой)\\s+(?:мои\\s+|все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
     private val alarmCreate = Regex("^(?:поставь|установи|заведи|создай|добавь|включи)\\s+будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
     private val alarmBare = Regex("^будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+    private val alarmRemove = Regex("^(?:удали|сотри)\\s+(?:все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+    private val alarmEnableAll = Regex("^включи\\s+все\\s+будильник(?:и|ов|а)?$")
+    private val ideaNote = Regex("^(?:запиши|сохрани)\\s+идею(?:\\s+(.*))?$")
 
     private val timerCancel = Regex("^(?:отмени|останови|выключи|убери|сбрось)\\s+(?:все\\s+)?таймер(?:ы|ов)?(?:\\s|$)(.*)$")
     private val timerCreate = Regex("^(?:поставь|запусти|включи|создай|добавь)?\\s*таймер\\s+на\\s+(.+)$")
@@ -125,6 +128,8 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         if (c.text in cancelWords) c.command("agent.cancel", emptyMap()) else null
 
     private fun matchAlarm(c: Ctx): ParseResult? {
+        if (alarmEnableAll.matches(c.text)) return c.command("alarm.enable", mapOf("all" to Slot.Flag(true)))
+        if (alarmRemove.find(c.text) != null) return buildAlarmRemove(c)
         if (alarmDisable.find(c.text) != null) return buildAlarmDisable(c)
         if (alarmList.find(c.text) != null) return c.command("alarm.list", emptyMap())
         if (alarmCreate.find(c.text) != null) return buildAlarmCreate(c)
@@ -161,6 +166,17 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             slots["minute"] = Slot.Number(time.minute.toLong())
         }
         return c.command("alarm.disable", slots)
+    }
+
+    private fun buildAlarmRemove(c: Ctx): ParseResult {
+        val slots = mutableMapOf<String, Slot>()
+        if (c.text.contains("все")) slots["all"] = Slot.Flag(true)
+        val time = TimeScanner.scan(c.tokens)
+        if (time != null) {
+            slots["hour"] = Slot.Number(time.hour.toLong())
+            slots["minute"] = Slot.Number(time.minute.toLong())
+        }
+        return c.command("alarm.remove", slots)
     }
 
     private fun matchTimer(c: Ctx): ParseResult? {
@@ -215,6 +231,15 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
     }
 
     private fun matchNote(c: Ctx): ParseResult? {
+        ideaNote.find(c.text)?.let { match ->
+            val tail = match.groupValues[1].trim()
+                .removeSuffix("голосом и сохрани")
+                .removeSuffix("голосом")
+                .removePrefix(":")
+                .trim()
+            if (tail.isEmpty()) return c.clarify("Что записать в заметку?", "текст")
+            return c.command("note.create", mapOf("text" to Slot.Text(tail.removePrefix("что ").trim())))
+        }
         val deleteMatch = noteDelete.find(c.text)
         if (deleteMatch != null) {
             val tail = deleteMatch.groupValues[1].trim()
