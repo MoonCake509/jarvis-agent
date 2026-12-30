@@ -1,0 +1,360 @@
+package net.jarvis.agent.nlu
+
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Грамматика команд без модели: фраза → команда и слоты.
+ * Уверенность разбора умножается на уверенность распознавания (берётся минимум).
+ */
+class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
+
+    private val yesWords = setOf("да", "ага", "угу", "верно", "подтверждаю", "делай", "давай", "хорошо")
+    private val noWords = setOf("нет")
+    private val cancelWords = setOf("отмена", "стоп", "отмени", "прекрати", "подожди", "не надо", "не делай")
+
+    private val knownFirstWords = listOf(
+        "поставь", "установи", "заведи", "создай", "добавь", "включи", "выключи", "отключи", "покажи",
+        "отмени", "останови", "убери", "напомни", "запиши", "сохрани", "удали", "сотри", "позвони",
+        "набери", "сделай", "сними", "открой", "выведи", "прибавь", "увеличь", "убавь", "уменьши",
+        "сколько", "какой", "какая", "какие", "что", "не", "таймер", "будильник", "будильники",
+        "заметка", "заметку", "заметки", "отмена", "стоп", "подожди", "да", "нет", "ага", "угу",
+        "верно", "подтверждаю", "делай", "давай", "хорошо", "верни", "громче", "тише", "фонарик",
+        "wifi", "журнал", "автоповорот", "яркость", "громкость", "заряд", "батарея", "батареи",
+        "напомнить", "позвонить", "записать", "удалить", "включить", "выключить", "отключить",
+        "поставить", "установить", "сделать", "показать", "отменить",
+    )
+
+    private val alarmDisable = Regex("^(?:отключи|выключи|убери|отмени|сними)\\s+(?:все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+    private val alarmList = Regex("^(?:покажи|какие|что|выведи|открой)\\s+(?:мои\\s+|все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+    private val alarmCreate = Regex("^(?:поставь|установи|заведи|создай|добавь|включи)\\s+будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+    private val alarmBare = Regex("^будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
+
+    private val timerCancel = Regex("^(?:отмени|останови|выключи|убери|сбрось)\\s+(?:все\\s+)?таймер(?:ы|ов)?(?:\\s|$)(.*)$")
+    private val timerCreate = Regex("^(?:поставь|запусти|включи|создай|добавь)?\\s*таймер\\s+на\\s+(.+)$")
+    private val timerBare = Regex("^таймер(?:ы|ов)?$")
+
+    private val reminder = Regex("^напомни(?:\\s|$)(.*)$")
+
+    private val noteDelete = Regex("^(?:удали|убери|сотри)\\s+(?:все\\s+)?заметк(?:у|а|и|е)(?:\\s|$)(.*)$")
+    private val noteCreate = Regex("^(?:запиши|добавь|создай|сохрани)\\s+заметк(?:у|а|и)(?:\\s|:|$)(.*)$")
+
+    private val call = Regex("^(?:позвони|набери)\\s+(.*)$")
+    private val callBare = Regex("^(?:позвони|набери)$")
+
+    private val flashlight = Regex("^(включи|выключи|отключи)\\s+фонарик(?:\\s|$)(.*)$")
+    private val wifi = Regex("^(включи|выключи|отключи)\\s+wifi(?:\\s|$)(.*)$")
+    private val screenshot = Regex("^(?:сделай|сними|сохрани|сфотографируй)\\s+скриншот(?:\\s|$)(.*)$")
+    private val journal = Regex("^(?:покажи|открой|выведи)\\s+журнал(?:\\s|$)(.*)$")
+
+    private val volumePercent = Regex("^(?:установи|поставь|сделай)\\s+громкост\\S*\\s+(?:звонка\\s+|музыки\\s+|будильника\\s+)?(?:на\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
+    private val volumeUp = Regex("^(?:прибавь|увеличь|громче)\\s+громкост.*$")
+    private val volumeDown = Regex("^(?:убавь|уменьши|тише)\\s+громкост.*$")
+    private val volumeMute = Regex("^выключи\\s+звук.*$")
+
+    private val brightnessPercent = Regex("^(?:установи|поставь|сделай|уменьши|увеличь|прибавь|убавь)\\s+яркост\\S*\\s+(?:на\\s+|до\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
+    private val brightnessUp = Regex("^(?:прибавь|увеличь)\\s+яркост.*$")
+    private val brightnessDown = Regex("^(?:убавь|уменьши)\\s+яркост.*$")
+
+    private val rotation = Regex("^(включи|выключи)\\s+автоповорот.*$")
+
+    private class Ctx(val text: String, val confidence: Double, val now: LocalDateTime) {
+        val tokens: List<String> = text.split(" ").filter { it.isNotBlank() }
+
+        fun command(toolId: String, slots: Map<String, Slot>): ParseResult.Command =
+            ParseResult.Command(ParsedCommand(toolId, slots, confidence))
+
+        fun clarify(question: String, vararg missing: String): ParseResult.NeedsClarification =
+            ParseResult.NeedsClarification(question, missing.toList(), confidence)
+    }
+
+    fun parse(rawText: String, asrConfidence: Double = 1.0): ParseResult {
+        val raw = rawText.trim()
+        if (raw.isEmpty()) return ParseResult.NotUnderstood(raw, 0.0)
+        var text = Normalizer.normalize(raw)
+        var parseConfidence = 1.0
+        val fixed = fuzzyFixFirstWord(text)
+        if (fixed != null) {
+            text = fixed
+            parseConfidence -= 0.15
+        }
+        val ctx = Ctx(text, minOf(parseConfidence, asrConfidence), now())
+        return matchAnswer(ctx)
+            ?: matchMeta(ctx)
+            ?: matchCancel(ctx)
+            ?: matchAlarm(ctx)
+            ?: matchTimer(ctx)
+            ?: matchReminder(ctx)
+            ?: matchNote(ctx)
+            ?: matchCall(ctx)
+            ?: matchFlashlight(ctx)
+            ?: matchWifi(ctx)
+            ?: matchScreenshot(ctx)
+            ?: matchJournal(ctx)
+            ?: matchVolume(ctx)
+            ?: matchBrightness(ctx)
+            ?: matchRotation(ctx)
+            ?: matchBattery(ctx)
+            ?: ParseResult.NotUnderstood(raw, ctx.confidence)
+    }
+
+    private fun matchAnswer(c: Ctx): ParseResult? = when (c.text) {
+        in yesWords -> ParseResult.ConfirmationAnswer(AnswerKind.YES, c.confidence)
+        in noWords -> ParseResult.ConfirmationAnswer(AnswerKind.NO, c.confidence)
+        else -> null
+    }
+
+    private fun matchMeta(c: Ctx): ParseResult? {
+        if (c.text == "не записывай это" || c.text == "не записывай эту фразу") {
+            return ParseResult.Meta(MetaKind.SILENCE_JOURNAL, c.confidence)
+        }
+        if (c.text == "отмени последнее действие" || c.text == "отмени последнее" || c.text == "верни как было") {
+            return ParseResult.Meta(MetaKind.UNDO_LAST, c.confidence)
+        }
+        return null
+    }
+
+    private fun matchCancel(c: Ctx): ParseResult? =
+        if (c.text in cancelWords) c.command("agent.cancel", emptyMap()) else null
+
+    private fun matchAlarm(c: Ctx): ParseResult? {
+        if (alarmDisable.find(c.text) != null) return buildAlarmDisable(c)
+        if (alarmList.find(c.text) != null) return c.command("alarm.list", emptyMap())
+        if (alarmCreate.find(c.text) != null) return buildAlarmCreate(c)
+        if (alarmBare.find(c.text) != null) {
+            return if (TimeScanner.scan(c.tokens) != null) buildAlarmCreate(c) else c.command("alarm.list", emptyMap())
+        }
+        return null
+    }
+
+    private fun buildAlarmCreate(c: Ctx): ParseResult {
+        val time = TimeScanner.scan(c.tokens)
+            ?: return c.clarify("На какое время поставить будильник?", "время")
+        val slots = mutableMapOf<String, Slot>(
+            "hour" to Slot.Number(time.hour.toLong()),
+            "minute" to Slot.Number(time.minute.toLong()),
+        )
+        when {
+            c.text.contains("по будням") -> slots["daysMask"] = Slot.Number(31L)
+            c.text.contains("каждый день") || c.text.contains("ежедневно") -> slots["daysMask"] = Slot.Number(127L)
+        }
+        val date = DateParser.find(c.text, c.now)
+        if (date != null) slots["dateEpochDay"] = Slot.Number(date.toEpochDay())
+        return c.command("alarm.create", slots)
+    }
+
+    private fun buildAlarmDisable(c: Ctx): ParseResult {
+        val slots = mutableMapOf<String, Slot>()
+        if (c.text.contains("все")) slots["all"] = Slot.Flag(true)
+        val date = DateParser.find(c.text, c.now)
+        if (date != null) slots["dayEpochDay"] = Slot.Number(date.toEpochDay())
+        val time = TimeScanner.scan(c.tokens)
+        if (time != null) {
+            slots["hour"] = Slot.Number(time.hour.toLong())
+            slots["minute"] = Slot.Number(time.minute.toLong())
+        }
+        return c.command("alarm.disable", slots)
+    }
+
+    private fun matchTimer(c: Ctx): ParseResult? {
+        if (timerCancel.find(c.text) != null) {
+            val slots = mutableMapOf<String, Slot>()
+            if (c.text.contains("все")) slots["all"] = Slot.Flag(true)
+            return c.command("timer.cancel", slots)
+        }
+        if (timerCreate.find(c.text) != null) {
+            val duration = DurationParser.parse(c.text)
+                ?: return c.clarify("На сколько поставить таймер?", "длительность")
+            return c.command("timer.create", mapOf("durationMillis" to Slot.Number(duration)))
+        }
+        if (timerBare.matches(c.text)) return c.clarify("На сколько поставить таймер?", "длительность")
+        return null
+    }
+
+    private fun matchReminder(c: Ctx): ParseResult? {
+        val match = reminder.find(c.text) ?: return null
+        val tailText = match.groupValues[1].trim()
+        val tokens = tailText.split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return c.clarify("О чём напомнить и во сколько?", "время", "текст")
+
+        val exclude = mutableSetOf<Int>()
+        tokens.forEachIndexed { index, token ->
+            if (DateParser.isDateWord(token)) exclude += index
+        }
+        val time = TimeScanner.scan(tokens)
+        if (time != null) {
+            for (index in time.startIndex..time.endIndex) exclude += index
+        }
+        var text = tokens.filterIndexed { index, _ -> index !in exclude }.joinToString(" ").trim()
+        text = text.removePrefix("что ").removePrefix("мне ").trim()
+
+        if (time == null) return c.clarify("Во сколько напомнить?", "время")
+        if (text.isEmpty()) return c.clarify("О чём напомнить?", "текст")
+
+        var date = DateParser.find(tailText, c.now) ?: c.now.toLocalDate()
+        var trigger = date.atTime(time.hour, time.minute)
+        if (trigger.isBefore(c.now)) {
+            date = date.plusDays(1)
+            trigger = date.atTime(time.hour, time.minute)
+        }
+        val millis = trigger.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return c.command(
+            "reminder.create",
+            mapOf(
+                "triggerAtMillis" to Slot.Number(millis),
+                "text" to Slot.Text(text),
+            ),
+        )
+    }
+
+    private fun matchNote(c: Ctx): ParseResult? {
+        val deleteMatch = noteDelete.find(c.text)
+        if (deleteMatch != null) {
+            val tail = deleteMatch.groupValues[1].trim()
+            val slots = mutableMapOf<String, Slot>()
+            when {
+                c.text.contains("все заметки") || tail.startsWith("все") -> slots["all"] = Slot.Flag(true)
+                tail.contains("последн") -> slots["last"] = Slot.Flag(true)
+                tail.isNotEmpty() -> slots["selector"] = Slot.Text(tail.removePrefix("про ").trim())
+            }
+            return c.command("note.delete", slots)
+        }
+        val createMatch = noteCreate.find(c.text)
+        if (createMatch != null) {
+            val text = createMatch.groupValues[1].trim().removePrefix("что ").trim()
+            if (text.isEmpty()) return c.clarify("Что записать в заметку?", "текст")
+            return c.command("note.create", mapOf("text" to Slot.Text(text)))
+        }
+        return null
+    }
+
+    private fun matchCall(c: Ctx): ParseResult? {
+        if (callBare.matches(c.text)) return c.clarify("Кому позвонить?", "контакт")
+        val match = call.find(c.text) ?: return null
+        var tail = match.groupValues[1].trim()
+        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "контакт")
+        val slots = mutableMapOf<String, Slot>()
+        if (tail.contains("видео")) {
+            slots["video"] = Slot.Flag(true)
+            tail = tail
+                .replace("по видеосвязи", "")
+                .replace("по видео", "")
+                .replace("видеозвонок", "")
+                .trim()
+        }
+        if (tail.contains("последний номер")) {
+            slots["lastNumber"] = Slot.Flag(true)
+            return c.command("call.dial", slots)
+        }
+        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "контакт")
+        slots["name"] = Slot.Text(tail)
+        slots["nameKey"] = Slot.Text(Names.canonical(tail))
+        return c.command("call.dial", slots)
+    }
+
+    private fun matchFlashlight(c: Ctx): ParseResult? {
+        val match = flashlight.find(c.text) ?: return null
+        val on = match.groupValues[1] == "включи"
+        return c.command("flashlight.set", mapOf("on" to Slot.Flag(on)))
+    }
+
+    private fun matchWifi(c: Ctx): ParseResult? {
+        val match = wifi.find(c.text) ?: return null
+        val on = match.groupValues[1] == "включи"
+        return c.command("wifi.set", mapOf("on" to Slot.Flag(on)))
+    }
+
+    private fun matchScreenshot(c: Ctx): ParseResult? {
+        if (c.text == "скриншот" || screenshot.find(c.text) != null) {
+            return c.command("screen.screenshot", emptyMap())
+        }
+        return null
+    }
+
+    private fun matchJournal(c: Ctx): ParseResult? =
+        if (journal.find(c.text) != null) c.command("journal.show", emptyMap()) else null
+
+    private fun matchVolume(c: Ctx): ParseResult? {
+        val slots = mutableMapOf<String, Slot>()
+        volumePercent.find(c.text)?.let {
+            slots["percent"] = Slot.Number(it.groupValues[1].toLong())
+            slots["stream"] = Slot.Text(streamOf(c.text))
+            return c.command("volume.set", slots)
+        }
+        if (volumeMute.matches(c.text)) {
+            slots["mute"] = Slot.Flag(true)
+            return c.command("volume.set", slots)
+        }
+        if (volumeUp.matches(c.text)) {
+            slots["delta"] = Slot.Number(10L)
+            return c.command("volume.set", slots)
+        }
+        if (volumeDown.matches(c.text)) {
+            slots["delta"] = Slot.Number(-10L)
+            return c.command("volume.set", slots)
+        }
+        return null
+    }
+
+    private fun streamOf(text: String): String = when {
+        text.contains("музык") -> "music"
+        text.contains("будильник") -> "alarm"
+        else -> "ring"
+    }
+
+    private fun matchBrightness(c: Ctx): ParseResult? {
+        brightnessPercent.find(c.text)?.let {
+            return c.command("brightness.set", mapOf("percent" to Slot.Number(it.groupValues[1].toLong())))
+        }
+        if (brightnessUp.matches(c.text)) {
+            return c.command("brightness.set", mapOf("delta" to Slot.Number(20L)))
+        }
+        if (brightnessDown.matches(c.text)) {
+            return c.command("brightness.set", mapOf("delta" to Slot.Number(-20L)))
+        }
+        return null
+    }
+
+    private fun matchRotation(c: Ctx): ParseResult? {
+        val match = rotation.find(c.text) ?: return null
+        val on = match.groupValues[1] == "включи"
+        return c.command("rotation.set", mapOf("on" to Slot.Flag(on)))
+    }
+
+    private fun matchBattery(c: Ctx): ParseResult? =
+        if (c.text.contains("заряд") || c.text.contains("батаре")) {
+            c.command("battery.status", emptyMap())
+        } else {
+            null
+        }
+
+    /** Исправление первого слова, если распознавание исказило глагол на одну букву. */
+    private fun fuzzyFixFirstWord(text: String): String? {
+        val tokens = text.split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return null
+        val first = tokens.first()
+        if (first.length < 4 || knownFirstWords.contains(first)) return null
+        val candidates = knownFirstWords.filter { it.length >= 4 && distance(first, it) == 1 }
+        if (candidates.size != 1) return null
+        return (listOf(candidates.first()) + tokens.drop(1)).joinToString(" ")
+    }
+
+    private fun distance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var previous = IntArray(b.length + 1) { it }
+        var current = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            current[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                current[j] = minOf(current[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost)
+            }
+            val swap = previous
+            previous = current
+            current = swap
+        }
+        return previous[b.length]
+    }
+}
