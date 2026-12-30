@@ -545,3 +545,75 @@ R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
 ### Экраны аналитики
 
 Прототипы ключевого экрана: `design/finance-1.html`, `design/finance-2.html`, `design/finance-3.html` и скриншоты `design/finance-1.png`, `design/finance-2.png`, `design/finance-3.png` (Chrome headless, кадр 390×844, DPR 2, размер PNG 780×1688). Реализация — `app/src/main/kotlin/net/jarvis/agent/ui/analytics/`.
+
+## Блок 6: синхронизация, трекер, проактивность, умный дом
+
+Раздел описывает состояние после блока 6 (этап 5). Разделы выше относятся к блокам 0–5.
+
+### Сервер
+
+```bat
+cd /d R:\jarvis-agent\server
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m jarvis_server
+```
+
+Тесты после блока 6: 409 тестов, 0 падений (`pytest -v --tb=short`). Новые модули тестов: `test_sync_v2.py`, `test_digest.py`, `test_anomalies.py`, `test_tracker.py`, `test_web.py`.
+
+Новые маршруты: `POST /api/v1/sync/push`, `GET /api/v1/sync/pull`, расширенный `GET /api/v1/sync/status`, `GET /api/v1/sync/conflicts`, `GET /api/v1/digest/morning|evening|week`, `GET /api/v1/anomalies`, `POST` и `GET /api/v1/tracker/metrics`, `GET /api/v1/tracker/latest`, `POST /api/v1/weather/report`, `GET /api/v1/weather/latest`, веб-клиент `/web/*` и `GET /api/v1/web/summary|finance|health|tasks`. Контракт — в `docs/SERVER-API.md`, запуск и настройка — в `server/README.md`.
+
+### Тесты Android
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test
+```
+
+Число тестов после блока 6 (`gradle.bat test`, падений 0):
+
+| Модуль | Разных тестов | Прогонов | Наборов |
+| --- | --- | --- | --- |
+| core | 132 | 264 | 10 |
+| nlu | 458 | 916 | 9 |
+| tools-local | 136 | 272 | 5 |
+| tools-system | 330 | 660 | 9 |
+| tools-a11y | 240 | 480 | 20 |
+| voice | 9 | 18 | 1 |
+| llm | 43 | 86 | 3 |
+| telegram | 49 | 98 | 2 |
+| server-api | 50 | 100 | 2 |
+| tools-server | 189 | 378 | 7 |
+| sync | 81 | 162 | 4 |
+| tools-home | 90 | 180 | 2 |
+| app | 252 | 504 | 17 |
+| Итого | 2059 | 4118 | 91 |
+
+Каждый тест выполняется дважды — в debug и release, поэтому 4118 прогонов — это 2059 разных тестов в 91 наборе (182 файла отчётов). Отчёты: `build\reports\tests`, XML — в `build\test-results`.
+
+### APK блока 6
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
+```
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk |
+| Размер | 26 548 199 байт |
+| SHA-256 | 06649512646AF504859288858D9DDD397F3636630E40324C937DFFA099DCB613 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 6 / 0.6.0-block6 |
+| minSdk / targetSdk | 30 / 35 |
+
+Новая внешняя зависимость Android-части в блоке 6: `androidx.work:work-runtime-ktx` 2.10.0 (WorkManager) — версия записана в `gradle/libs.versions.toml` (ADR-067). Установка на телефон не проверялась: устройство не подключалось.
+
+### Проверка на устройстве
+
+Телефон не подключался. Что нужно выполнить на Honor 200 Pro:
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
+```
