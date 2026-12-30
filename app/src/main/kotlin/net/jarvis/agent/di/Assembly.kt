@@ -146,6 +146,44 @@ import net.jarvis.agent.tools.system.WifiController
 import net.jarvis.agent.tools.system.WifiTool
 import net.jarvis.agent.tools.system.WorldClock
 import net.jarvis.agent.tools.system.WorldClockTool
+import net.jarvis.agent.core.tools.AgentMemory
+import net.jarvis.agent.core.tools.AgentMemoryTool
+import net.jarvis.agent.telegram.TelegramSendChannelTool
+import net.jarvis.agent.telegram.TelegramSendFileTool
+import net.jarvis.agent.tools.a11y.BatteryUsageTool
+import net.jarvis.agent.tools.a11y.OrderStatusTool
+import net.jarvis.agent.tools.a11y.OrderTool
+import net.jarvis.agent.tools.a11y.ScreenDriver
+import net.jarvis.agent.tools.a11y.ScreenFindTool
+import net.jarvis.agent.tools.a11y.ScreenInspector
+import net.jarvis.agent.tools.a11y.ScreenShareTool
+import net.jarvis.agent.tools.a11y.ScreenTranslateTool
+import net.jarvis.agent.tools.a11y.SettingsModeTool
+import net.jarvis.agent.tools.a11y.SkillControl
+import net.jarvis.agent.tools.a11y.SkillRunner
+import net.jarvis.agent.tools.a11y.StoreTool
+import net.jarvis.agent.tools.a11y.SystemUpdateTool
+import net.jarvis.agent.tools.a11y.TextTranslator
+import net.jarvis.agent.tools.a11y.VideoCallTool
+import net.jarvis.agent.tools.a11y.VoiceMessageTool
+import net.jarvis.agent.tools.a11y.WhatsAppReplyTool
+import net.jarvis.agent.tools.a11y.WhatsAppSendTool
+import net.jarvis.agent.tools.system.CallLogReader
+import net.jarvis.agent.tools.system.ClearDownloadsTool
+import net.jarvis.agent.tools.system.CompressPhotoTool
+import net.jarvis.agent.tools.system.CreateGeofenceTool
+import net.jarvis.agent.tools.system.DeleteGeofenceTool
+import net.jarvis.agent.tools.system.FileStore
+import net.jarvis.agent.tools.system.FindFileTool
+import net.jarvis.agent.tools.system.GeofenceRegistrar
+import net.jarvis.agent.tools.system.GeofenceStore
+import net.jarvis.agent.tools.system.ListGeofencesTool
+import net.jarvis.agent.tools.system.ParkingMemory
+import net.jarvis.agent.tools.system.ParkingWhereTool
+import net.jarvis.agent.tools.system.PhotosSizeTool
+import net.jarvis.agent.tools.system.RecentFilesTool
+import net.jarvis.agent.tools.system.RememberPlaceTool
+import net.jarvis.agent.tools.system.UnknownCallersTool
 
 /**
  * Порты инструментов этапа 1б. Собраны в один класс, чтобы сборка реестра
@@ -307,15 +345,25 @@ class CancelHub : CancelHandler {
 
     private var stopVoice: () -> Unit = {}
     private var idle: () -> Boolean = { true }
+    private var stopSkill: () -> Boolean = { false }
 
     fun bind(stopVoice: () -> Unit, idle: () -> Boolean) {
         this.stopVoice = stopVoice
         this.idle = idle
     }
 
+    /**
+     * Отмена навыка: «Отмена» и «Стоп» останавливают шаги навыка, который
+     * сейчас идёт. true — навык шёл и остановлен.
+     */
+    fun bindSkill(stop: () -> Boolean) {
+        this.stopSkill = stop
+    }
+
     override fun cancel(): String {
+        val stopped = stopSkill()
         stopVoice()
-        return "Отменил. Ничего не делаю."
+        return if (stopped) "Остановил навык. Дальше ничего не делаю." else "Отменил. Ничего не делаю."
     }
 
     override fun isIdle(): Boolean = idle()
@@ -411,4 +459,73 @@ fun registerStage2(
     registry.register(ConnectedDevicesTool(stage2.devices))
     val router = stage2.router
     if (router != null) registry.register(LlmAskTool(router))
+}
+
+/**
+ * Порты этапа 3: навыки для чужих приложений, геозоны, файлы, неизвестные
+ * звонящие, парковка, Telegram и память о владельце. На телефоне здесь
+ * адаптеры модулей, в тестах — двойники.
+ */
+data class Stage3Ports(
+    val driver: ScreenDriver,
+    val translator: TextTranslator,
+    /** Отмена навыка голосом приходит через этот флаг. */
+    val skillControl: SkillControl,
+    val geofences: GeofenceStore,
+    val geofenceRegistrar: GeofenceRegistrar,
+    val files: FileStore,
+    val callLog: CallLogReader,
+    val parking: ParkingMemory,
+    val location: LocationProvider,
+    val telegram: TelegramClient,
+    val memory: AgentMemory,
+)
+
+/**
+ * Инструменты этапа 3. Реестр блоков 1–2 не меняется: новые команды добавляются
+ * отдельной функцией, поэтому старые сборки и тесты остаются как есть.
+ */
+fun registerStage3(
+    registry: ToolRegistry,
+    capture: ScreenCapture,
+    stage3: Stage3Ports,
+    clock: Clock = SystemClock,
+) {
+    val runner = SkillRunner(stage3.driver, clock, control = stage3.skillControl)
+    val inspector = ScreenInspector(stage3.driver)
+
+    // Навыки для чужих приложений: WhatsApp, настройки, магазин, заказ, система.
+    registry.register(WhatsAppSendTool(runner))
+    registry.register(WhatsAppReplyTool(runner))
+    registry.register(VoiceMessageTool(runner))
+    registry.register(VideoCallTool(runner))
+    registry.register(SettingsModeTool(runner))
+    registry.register(StoreTool(runner))
+    registry.register(OrderTool(runner))
+    registry.register(SystemUpdateTool(runner))
+    registry.register(BatteryUsageTool(runner))
+
+    // Экран вне навыка: только чтение, без действий.
+    registry.register(ScreenFindTool(inspector))
+    registry.register(ScreenTranslateTool(inspector, stage3.translator))
+    registry.register(OrderStatusTool(inspector))
+    registry.register(ScreenShareTool(capture))
+
+    // Геозоны, файлы, неизвестные звонящие и парковка.
+    registry.register(RememberPlaceTool(stage3.location, stage3.geofences))
+    registry.register(CreateGeofenceTool(stage3.geofences, stage3.geofenceRegistrar))
+    registry.register(ListGeofencesTool(stage3.geofences))
+    registry.register(DeleteGeofenceTool(stage3.geofences, stage3.geofenceRegistrar))
+    registry.register(RecentFilesTool(stage3.files))
+    registry.register(FindFileTool(stage3.files))
+    registry.register(PhotosSizeTool(stage3.files))
+    registry.register(ClearDownloadsTool(stage3.files))
+    registry.register(CompressPhotoTool(stage3.files))
+    registry.register(UnknownCallersTool(stage3.callLog))
+    registry.register(ParkingWhereTool(stage3.parking))
+
+    // Telegram этапа 3 и память о владельце.
+    registry.register(TelegramSendFileTool(stage3.telegram))
+    registry.register(TelegramSendChannelTool(stage3.telegram))
+    registry.register(AgentMemoryTool(stage3.memory))
 }

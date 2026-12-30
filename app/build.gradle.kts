@@ -12,8 +12,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-block3"
+        versionCode = 4
+        versionName = "0.4.0-block4"
     }
 
     buildTypes {

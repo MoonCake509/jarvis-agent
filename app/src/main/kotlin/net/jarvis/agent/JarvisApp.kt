@@ -32,8 +32,10 @@ import net.jarvis.agent.nlu.Nlu
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.settings.SettingsStore
 import net.jarvis.agent.settings.SharedPreferencesSettingsStore
+import net.jarvis.agent.tools.a11y.SkillControl
 import net.jarvis.agent.tools.a11y.android.A11yScreenApps
 import net.jarvis.agent.tools.a11y.android.A11yScreenLocker
+import net.jarvis.agent.tools.a11y.android.A11yScreenDriver
 import net.jarvis.agent.tools.a11y.android.A11yScreenReader
 import net.jarvis.agent.tools.a11y.android.AccessibilityScreenCapture
 import net.jarvis.agent.tools.a11y.android.MediaProjectionRecorder
@@ -65,13 +67,22 @@ import net.jarvis.agent.tools.system.android.AndroidPhotoGallery
 import net.jarvis.agent.tools.system.android.AndroidRotationController
 import net.jarvis.agent.tools.system.android.AndroidSettingsLauncher
 import net.jarvis.agent.tools.system.android.AndroidVolumeController
+import net.jarvis.agent.tools.system.android.AndroidCallLogReader
+import net.jarvis.agent.tools.system.android.AndroidFileStore
+import net.jarvis.agent.tools.system.android.AndroidGeofenceRegistrar
+import net.jarvis.agent.tools.system.android.AndroidGeofenceStore
+import net.jarvis.agent.tools.system.android.AndroidParkingMemory
 import net.jarvis.agent.tools.system.android.AndroidWorldClock
 import net.jarvis.agent.tools.system.android.OpenMeteoWeather
 import net.jarvis.agent.tools.system.android.ShizukuSystemToggles
 import net.jarvis.agent.tools.system.android.ShizukuWifiController
+import net.jarvis.agent.bridge.AppAgentMemory
 import net.jarvis.agent.bridge.FallbackRouter
+import net.jarvis.agent.bridge.LlmTextTranslator
 import net.jarvis.agent.di.Stage2Ports
+import net.jarvis.agent.di.Stage3Ports
 import net.jarvis.agent.di.registerStage2
+import net.jarvis.agent.di.registerStage3
 import net.jarvis.agent.llm.HttpLlmClient
 import net.jarvis.agent.llm.LlmLog
 import net.jarvis.agent.llm.LlmLogSink
@@ -114,6 +125,7 @@ class AppContainer(context: Context) {
 
     private val callControl = AndroidCallControl(appContext)
     private val cancelHub = CancelHub()
+    private val skillControl = SkillControl()
     private val insightHub = InsightHub()
     private val voiceHub = VoiceHub()
     private val battery = AndroidBatteryReader(appContext)
@@ -130,6 +142,10 @@ class AppContainer(context: Context) {
     val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
     val exportSink = SafExportSink(appContext, settings)
 
+    private val capture = AccessibilityScreenCapture(appContext)
+    private val telegramClient = NotConnectedTelegramClient()
+    private val geofenceStore = AndroidGeofenceStore(appContext)
+
     val registry: ToolRegistry = buildRegistry(
         store = store,
         scheduler = scheduler,
@@ -143,7 +159,7 @@ class AppContainer(context: Context) {
         contacts = contacts,
         dialer = AndroidDialer(appContext, callControl),
         callControl = callControl,
-        capture = AccessibilityScreenCapture(appContext),
+        capture = capture,
         cancelHandler = cancelHub,
         stage1b = Stage1bPorts(
             toggles = ShizukuSystemToggles(appContext),
@@ -181,11 +197,29 @@ class AppContainer(context: Context) {
         contacts = contacts,
         worldClock = worldClock,
         stage2 = Stage2Ports(
-            telegram = NotConnectedTelegramClient(),
+            telegram = telegramClient,
             sms = AndroidSms(appContext),
             places = OverpassPlaces(appContext, location),
             devices = AndroidConnectedDevices(appContext),
             router = llmRouter,
+        ),
+    )
+
+    private val stage3Registered = registerStage3(
+        registry = registry,
+        capture = capture,
+        stage3 = Stage3Ports(
+            driver = A11yScreenDriver(appContext),
+            translator = LlmTextTranslator(llmRouter),
+            skillControl = skillControl,
+            geofences = geofenceStore,
+            geofenceRegistrar = AndroidGeofenceRegistrar(appContext),
+            files = AndroidFileStore(appContext),
+            callLog = AndroidCallLogReader(appContext),
+            parking = AndroidParkingMemory(appContext),
+            location = location,
+            telegram = telegramClient,
+            memory = AppAgentMemory(journal, geofenceStore),
         ),
     )
 
@@ -208,6 +242,7 @@ class AppContainer(context: Context) {
 
     init {
         cancelHub.bind(controller::stopVoice, controller::isIdle)
+        cancelHub.bindSkill { skillControl.cancel() }
         insightHub.bind(
             pending = { agent.pendingConfirmation()?.request?.prompt },
             last = {
