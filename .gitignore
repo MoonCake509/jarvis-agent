@@ -1,0 +1,28 @@
+# Gradle
+.gradle/
+build/
+local.properties
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Android
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Секреты и ключи подписи
+*.jks
+*.keystore
+keystore.properties
+
+# Служебное
+.ops/
+*.log
