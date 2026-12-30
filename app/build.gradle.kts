@@ -1,8 +1,24 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Ключ подписи релиза лежит вне репозитория (ADR-072): путь и пароли — в keystore.properties,
+// который в .gitignore. Без него релизный APK не собирается, кроме явного
+// -Pjarvis.allowDebugReleaseSigning=true.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val releaseStoreFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
+val hasReleaseKeystore = releaseStoreFile?.exists() == true
+val allowDebugReleaseSigning = providers.gradleProperty("jarvis.allowDebugReleaseSigning").isPresent
+val minifyRelease = providers.gradleProperty("jarvis.minify").map { it.toBoolean() }.getOrElse(false)
 
 android {
     namespace = "net.jarvis.agent"
@@ -12,16 +28,32 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0-block6"
+        versionCode = 7
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile!!
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            // Блок 0: собираем и проверяем debug. Свой ключ подписи появится
-            // до первого релиза (spec §5, Безопасность).
-            signingConfig = signingConfigs.getByName("debug")
+            // R8 включается только по -Pjarvis.minify=true: без проверки на устройстве
+            // минификация не проверена (ADR-072).
+            isMinifyEnabled = minifyRelease
+            isShrinkResources = minifyRelease
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -40,6 +72,18 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "packageRelease" }.configureEach {
+    doFirst {
+        if (!hasReleaseKeystore && !allowDebugReleaseSigning) {
+            throw GradleException(
+                "Релизный APK без ключа подписи не собирается: нет keystore.properties " +
+                    "(storeFile, storePassword, keyAlias, keyPassword). Осознанно собрать " +
+                    "с debug-подписью: -Pjarvis.allowDebugReleaseSigning=true"
+            )
+        }
     }
 }
 
