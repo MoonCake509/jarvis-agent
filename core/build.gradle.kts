@@ -22,6 +22,6 @@ android {
 }
 
 dependencies {
-
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

@@ -1,0 +1,328 @@
+package net.jarvis.agent.core
+
+enum class MetaKind { SILENCE_JOURNAL, UNDO_LAST }
+
+/** Одна фраза владельца в терминах ядра. */
+sealed class Utterance {
+    data class Command(val intent: Intent) : Utterance()
+    data class Answer(val utteranceId: String, val phrase: String, val answer: ConfirmationAnswer) : Utterance()
+    data class Silence(val utteranceId: String) : Utterance()
+    data class NotUnderstood(val utteranceId: String, val phrase: String, val confidence: Double) : Utterance()
+    data class Clarify(val utteranceId: String, val phrase: String, val question: String, val confidence: Double) : Utterance()
+    data class Meta(val utteranceId: String, val phrase: String, val kind: MetaKind) : Utterance()
+}
+
+sealed class AgentReply {
+    data class Done(
+        val message: String,
+        val level: Int,
+        val undoAvailable: Boolean = false,
+        val data: Map<String, String> = emptyMap(),
+    ) : AgentReply()
+
+    data class AskConfirmation(
+        val prompt: String,
+        val level: Int,
+        val deadlineMillis: Long,
+        val mode: ConfirmMode,
+    ) : AgentReply()
+
+    data class AskAgain(val message: String, val reason: AskReason) : AgentReply()
+    data class Refused(val message: String, val reason: RefuseReason) : AgentReply()
+    data class Cancelled(val message: String) : AgentReply()
+    data class Failed(val message: String) : AgentReply()
+    data class Repeated(val message: String) : AgentReply()
+    data class Nothing(val message: String) : AgentReply()
+}
+
+/**
+ * Путь фразы: гейт → подтверждение → исполнитель → проверка → журнал → ответ.
+ * Ядро не знает ни про Android, ни про распознавание речи.
+ */
+class Agent(
+    private val registry: ToolRegistry,
+    private val journal: Journal,
+    private val clock: Clock = SystemClock,
+    private val gate: Gate = Gate(registry),
+    private val ledger: UtteranceLedger = InMemoryUtteranceLedger(),
+    private val undo: UndoStack = UndoStack(),
+) {
+
+    private var pending: PendingConfirmation? = null
+    private var silenceNext = false
+
+    fun pendingConfirmation(): PendingConfirmation? = pending
+
+    suspend fun handle(utterance: Utterance, device: DeviceState = DeviceState()): AgentReply {
+        val now = clock.nowMillis()
+        val current = pending
+        if (current != null && current.isExpired(now)) {
+            pending = null
+            val timeoutReply = resolveTimeout(current, device)
+            if (utterance is Utterance.Silence || utterance is Utterance.Answer) return timeoutReply
+        }
+        val record = consumeSilence()
+        return when (utterance) {
+            is Utterance.Silence -> handleSilence()
+            is Utterance.Answer -> handleAnswer(utterance, device, record)
+            is Utterance.NotUnderstood -> handleNotUnderstood(utterance, record)
+            is Utterance.Clarify -> handleClarify(utterance, record)
+            is Utterance.Meta -> handleMeta(utterance, record)
+            is Utterance.Command -> handleCommand(utterance.intent, device, record)
+        }
+    }
+
+    /** Возвращает, записывать ли эту фразу в журнал. */
+    private fun consumeSilence(): Boolean {
+        val record = !silenceNext
+        silenceNext = false
+        return record
+    }
+
+    private suspend fun resolveTimeout(p: PendingConfirmation, device: DeviceState): AgentReply {
+        return if (p.request.mode == ConfirmMode.COUNTDOWN) {
+            writeJournal(p.intent, p.request.level, "подтверждение: отсчёт прошёл", p.request.prompt, p.record)
+            runSteps(listOf(p.intent) + p.remaining, device, p.record, confirmed = p.intent)
+        } else {
+            writeJournal(p.intent, p.request.level, "отменено: тишина", "Подтверждение не получено.", p.record)
+            AgentReply.Cancelled("Подтверждение не получено, ничего не сделал.")
+        }
+    }
+
+    private fun handleSilence(): AgentReply {
+        val p = pending ?: return AgentReply.Nothing("Жду фразу.")
+        return AgentReply.AskConfirmation(p.request.prompt, p.request.level, p.deadlineMillis, p.request.mode)
+    }
+
+    private suspend fun handleAnswer(u: Utterance.Answer, device: DeviceState, record: Boolean): AgentReply {
+        val p = pending
+        if (p == null) {
+            val message = if (u.answer == ConfirmationAnswer.YES) "Не жду подтверждения." else "Нечего отменять."
+            writeRawJournal(u.utteranceId, u.phrase, "-", 1.0, 0, "ответ без подтверждения", message, record)
+            return AgentReply.Nothing(message)
+        }
+        pending = null
+        return when (u.answer) {
+            ConfirmationAnswer.YES -> {
+                writeJournal(p.intent, p.request.level, "подтверждено: да", p.request.prompt, p.record)
+                runSteps(listOf(p.intent) + p.remaining, device, p.record, confirmed = p.intent)
+            }
+            ConfirmationAnswer.NO -> {
+                writeJournal(p.intent, p.request.level, "отменено: «нет»", "Отменено владельцем.", p.record)
+                AgentReply.Cancelled("Отменил. Ничего не делаю.")
+            }
+        }
+    }
+
+    private suspend fun handleNotUnderstood(u: Utterance.NotUnderstood, record: Boolean): AgentReply {
+        val message = "Не понял. Повтори, пожалуйста."
+        writeRawJournal(u.utteranceId, u.phrase, "-", u.confidence, -1, "не распознано", message, record)
+        return AgentReply.AskAgain(message, AskReason.NOT_UNDERSTOOD)
+    }
+
+    private suspend fun handleClarify(u: Utterance.Clarify, record: Boolean): AgentReply {
+        writeRawJournal(u.utteranceId, u.phrase, "-", u.confidence, -1, "переспрос: уточнение", u.question, record)
+        return AgentReply.AskAgain(u.question, AskReason.AMBIGUOUS)
+    }
+
+    private suspend fun handleCommand(intent: Intent, device: DeviceState, record: Boolean): AgentReply {
+        val p = pending
+        if (p != null) {
+            pending = null
+            writeJournal(p.intent, p.request.level, "отменено: пришла новая команда", "Подтверждение снято.", p.record)
+        }
+        return runSteps(listOf(intent) + intent.then, device, record)
+    }
+
+    private suspend fun handleMeta(u: Utterance.Meta, record: Boolean): AgentReply {
+        return when (u.kind) {
+            MetaKind.SILENCE_JOURNAL -> {
+                silenceNext = true
+                val message = "Хорошо. Следующую фразу не запишу в журнал."
+                writeRawJournal(u.utteranceId, u.phrase, "meta: не записывать", 1.0, 1, "не записывать следующую фразу", message, record)
+                AgentReply.Done(message, 1)
+            }
+            MetaKind.UNDO_LAST -> undoLast(u, record)
+        }
+    }
+
+    private suspend fun undoLast(u: Utterance.Meta, record: Boolean): AgentReply {
+        val entry = undo.pop()
+        if (entry == null) {
+            val message = "Нечего отменять."
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: стек пуст", message, record)
+            return AgentReply.Nothing(message)
+        }
+        val tool = registry.byId(entry.inverse.toolId)
+        if (tool == null) {
+            val message = "Не могу отменить: инструмент " + entry.inverse.toolId + " не зарегистрирован."
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: нет инструмента", message, record)
+            return AgentReply.Failed(message)
+        }
+        val result = try {
+            tool.execute(entry.inverse.args, u.utteranceId)
+        } catch (e: Exception) {
+            ToolResult(
+                ok = false,
+                message = "Не получилось отменить: " + (e.message ?: e.javaClass.simpleName),
+                failure = e.javaClass.simpleName,
+            )
+        }
+        if (!result.ok) {
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: ошибка", result.message, record)
+            return AgentReply.Failed(result.message)
+        }
+        val verified = try {
+            tool.verify(entry.inverse.args)
+        } catch (e: Exception) {
+            false
+        }
+        if (!verified) {
+            val message = "Отменил, но проверить результат не удалось."
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: проверка не прошла", message, record)
+            return AgentReply.Failed(message)
+        }
+        val message = "Отменил: " + result.message
+        writeRawJournal(u.utteranceId, u.phrase, "meta: отмена " + entry.inverse.toolId, 1.0, 1, "отменено", message, record)
+        return AgentReply.Done(message, 1)
+    }
+
+    /**
+     * Цепочка шагов. Шаг, который уже подтверждён владельцем, повторного
+     * подтверждения не требует, но остальные проверки гейта для него сохраняются.
+     */
+    private suspend fun runSteps(
+        steps: List<Intent>,
+        device: DeviceState,
+        record: Boolean,
+        confirmed: Intent? = null,
+    ): AgentReply {
+        if (steps.isEmpty()) return AgentReply.Nothing("Нечего выполнять.")
+        var last: AgentReply = AgentReply.Nothing("Нечего выполнять.")
+        for (index in steps.indices) {
+            val intent = steps[index]
+            val decided = gate.decide(intent, device)
+            val decision = if (intent === confirmed && decided is GateDecision.Confirm) {
+                GateDecision.Act(decided.tool, decided.request.level)
+            } else {
+                decided
+            }
+            when (decision) {
+                is GateDecision.AskAgain -> {
+                    writeJournal(intent, -1, "переспрос: " + decision.reason.name, decision.message, record)
+                    return AgentReply.AskAgain(decision.message, decision.reason)
+                }
+                is GateDecision.Refuse -> {
+                    writeJournal(intent, -1, "отказ: " + decision.reason.name, decision.message, record)
+                    return AgentReply.Refused(decision.message, decision.reason)
+                }
+                is GateDecision.Confirm -> {
+                    val remaining = steps.drop(index + 1)
+                    val created = PendingConfirmation(intent, decision.request, clock.nowMillis(), remaining, record)
+                    pending = created
+                    writeJournal(intent, decision.request.level, "ожидаю подтверждение", decision.request.prompt, record)
+                    return AgentReply.AskConfirmation(
+                        decision.request.prompt,
+                        decision.request.level,
+                        created.deadlineMillis,
+                        decision.request.mode,
+                    )
+                }
+                is GateDecision.Act -> {
+                    val reply = runTool(intent, decision.tool, decision.level, record)
+                    if (reply !is AgentReply.Done) return reply
+                    last = reply
+                }
+            }
+        }
+        return last
+    }
+
+    private suspend fun runTool(intent: Intent, tool: Tool, level: Int, record: Boolean): AgentReply {
+        val existing = ledger.recall(intent.utteranceId, tool.spec.id)
+        if (existing != null) {
+            if (existing.verified) {
+                val message = "Уже сделал: " + existing.result.message
+                writeJournal(intent, level, "повтор: действие не повторялось", message, record)
+                return AgentReply.Repeated(message)
+            }
+            val message = "Уже выполнял, но проверить результат не удалось."
+            writeJournal(intent, level, "повтор: действие не повторялось", message, record)
+            return AgentReply.Failed(message)
+        }
+
+        val result = try {
+            tool.execute(intent.args, intent.utteranceId)
+        } catch (e: Exception) {
+            ToolResult(
+                ok = false,
+                message = "Не получилось выполнить: " + (e.message ?: e.javaClass.simpleName),
+                failure = e.javaClass.simpleName,
+            )
+        }
+        if (!result.ok) {
+            writeJournal(intent, level, "ошибка выполнения", result.message, record)
+            return AgentReply.Failed(result.message)
+        }
+
+        val verified = try {
+            tool.verify(intent.args)
+        } catch (e: Exception) {
+            false
+        }
+        ledger.remember(intent.utteranceId, tool.spec.id, LedgerRecord(result, verified))
+
+        if (!verified) {
+            val message = "Сделал, но проверить результат не удалось. Дальше не продолжаю."
+            writeJournal(intent, level, "проверка не прошла", message, record)
+            return AgentReply.Failed(message)
+        }
+
+        if (result.inverse != null) {
+            undo.push(UndoEntry(intent.utteranceId, intent.phrase, result.inverse, level))
+        }
+        writeJournal(intent, level, "выполнено", result.message, record)
+        return AgentReply.Done(result.message, level, undoAvailable = result.inverse != null, data = result.data)
+    }
+
+    private suspend fun writeJournal(intent: Intent, level: Int, decision: String, result: String, record: Boolean) {
+        if (!record) return
+        journal.record(
+            JournalEntry(
+                timestampMillis = clock.nowMillis(),
+                utteranceId = intent.utteranceId,
+                phrase = intent.phrase,
+                parse = intent.render(),
+                confidence = intent.confidence,
+                level = level,
+                decision = decision,
+                result = result,
+            ),
+        )
+    }
+
+    private suspend fun writeRawJournal(
+        utteranceId: String,
+        phrase: String,
+        parse: String,
+        confidence: Double,
+        level: Int,
+        decision: String,
+        result: String,
+        record: Boolean,
+    ) {
+        if (!record) return
+        journal.record(
+            JournalEntry(
+                timestampMillis = clock.nowMillis(),
+                utteranceId = utteranceId,
+                phrase = phrase,
+                parse = parse,
+                confidence = confidence,
+                level = level,
+                decision = decision,
+                result = result,
+            ),
+        )
+    }
+}
