@@ -34,7 +34,19 @@ class OverpassPlaces(
 
     private val appContext = context.applicationContext
 
-    override suspend fun nearestAtms(limit: Int): PlacesResult = withContext(Dispatchers.IO) {
+    override suspend fun nearestAtms(limit: Int): PlacesResult = nearestAround("amenity=atm", "банкомат", limit)
+
+    override suspend fun nearest(kind: String, limit: Int): PlacesResult {
+        val (tag, fallbackName) = when (kind) {
+            "cafe" -> "amenity=cafe" to "кафе"
+            "fuel" -> "amenity=fuel" to "заправка"
+            "charging" -> "amenity=charging_station" to "зарядная станция"
+            else -> return PlacesResult.Failed("неизвестный вид места")
+        }
+        return nearestAround(tag, fallbackName, limit)
+    }
+
+    private suspend fun nearestAround(tag: String, fallbackName: String, limit: Int): PlacesResult = withContext(Dispatchers.IO) {
         val current = location.current()
         if (current !is LocationResult.Fix) {
             return@withContext when (current) {
@@ -46,7 +58,7 @@ class OverpassPlaces(
         if (!online()) return@withContext PlacesResult.Offline
         val fix = current.fix
         val wanted = limit.coerceIn(1, 20)
-        val query = "[out:json][timeout:15];node[amenity=atm](around:" + RADIUS_METERS + "," +
+        val query = "[out:json][timeout:15];node[" + tag + "](around:" + RADIUS_METERS + "," +
             fix.latitude + "," + fix.longitude + ");out " + wanted + ";"
         val body = try {
             post(query)
@@ -60,7 +72,7 @@ class OverpassPlaces(
         val places = elements.mapNotNull { element ->
             val latitude = element.get("lat")?.asNum() ?: return@mapNotNull null
             val longitude = element.get("lon")?.asNum() ?: return@mapNotNull null
-            val name = element.get("tags")?.getString("name")?.takeIf { it.isNotBlank() } ?: "банкомат"
+            val name = element.get("tags")?.getString("name")?.takeIf { it.isNotBlank() } ?: fallbackName
             PlaceItem(
                 name = name,
                 distanceMeters = distanceMeters(fix.latitude, fix.longitude, latitude, longitude),

@@ -111,4 +111,28 @@ class AndroidNavigator(context: Context) : Navigator {
             LaunchResult.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
+
+    override fun route(latitude: Double, longitude: Double, mode: String): LaunchResult {
+        val coords = latitude.toString() + "," + longitude.toString()
+        val primary = if (mode == MODE_TRANSIT) {
+            Uri.parse("https://www.google.com/maps/dir/?api=1&destination=" + coords + "&travelmode=transit")
+        } else {
+            Uri.parse("google.navigation:q=" + coords + "&mode=d")
+        }
+        val fallback = Uri.parse("geo:" + coords + "?q=" + coords)
+        var lastError: String? = null
+        for (uri in listOf(primary, fallback)) {
+            try {
+                appContext.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return LaunchResult.Opened
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
+        }
+        return LaunchResult.Failed(lastError ?: "навигатор недоступен")
+    }
+
+    private companion object {
+        const val MODE_TRANSIT = "transit"
+    }
 }

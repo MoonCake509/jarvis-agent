@@ -4,6 +4,7 @@ import net.jarvis.agent.core.ArgType
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ArgField
 import net.jarvis.agent.core.Json
+import net.jarvis.agent.core.JsonValue
 import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.server.JarvisServerClient
@@ -29,7 +30,7 @@ class BackupExportTool(client: JarvisServerClient) : ServerTool(
         }
 }
 
-/** «Покажи, что синхронизировано». */
+/** «Покажи, что синхронизировано»: старые счётчики и новый статус v2, если сервер его прислал. */
 class SyncStatusTool(client: JarvisServerClient) : ServerTool(
     ServerSpecs.read("sync.status", "что синхронизировано", ToolCategory.SECURITY),
     client,
@@ -41,9 +42,58 @@ class SyncStatusTool(client: JarvisServerClient) : ServerTool(
         val notes = json.get("notes")?.asNum()?.toInt() ?: 0
         val journal = json.get("journal")?.asNum()?.toInt() ?: 0
         val last = json.getString("last_sync")
-        ok(
-            "Синхронизировано: заметок " + notes + ", записей журнала " + journal +
-                (if (last.isNullOrBlank()) "" else ". Последняя синхронизация: " + last) + ".",
+        val base = "Синхронизировано: заметок " + notes + ", записей журнала " + journal +
+            (if (last.isNullOrBlank()) "" else ". Последняя синхронизация: " + last) + "."
+        ok((listOf(base) + extended(json)).joinToString(" "))
+    }
+
+    /** Новые поля v2: старый ответ без них даёт пустой список и прежний текст. */
+    private fun extended(json: JsonValue): List<String> {
+        val parts = ArrayList<String>()
+        val cursor = json.get("cursor")
+        if (cursor != null && cursor.asNum() != null) {
+            parts += "Курсор синхронизации: " + (cursor.asLong() ?: 0L) + "."
+        }
+        val entities = json.get("entities")?.asObj()
+        if (entities != null) {
+            val counts = ArrayList<String>()
+            for ((type, label) in ENTITY_TITLES) {
+                val n = entities.entries[type]?.asNum()?.toInt() ?: 0
+                if (n > 0) counts += label + " " + n
+            }
+            for ((type, value) in entities.entries) {
+                if (ENTITY_TITLES.none { it.first == type }) {
+                    val n = value.asNum()?.toInt() ?: 0
+                    if (n > 0) counts += type + " " + n
+                }
+            }
+            parts += if (counts.isEmpty()) "По типам сущностей: пока пусто." else "По типам: " + Say.list(counts) + "."
+        }
+        val conflicts = json.get("conflicts")
+        if (conflicts != null && conflicts.asNum() != null) {
+            parts += "Конфликтов: " + (conflicts.asLong() ?: 0L) + "."
+        }
+        if (json.get("last_push") != null) {
+            val value = json.getString("last_push")
+            parts += "Последняя отправка: " + (if (value.isNullOrBlank()) "ещё не было" else value) + "."
+        }
+        if (json.get("last_pull") != null) {
+            val value = json.getString("last_pull")
+            parts += "Последнее получение: " + (if (value.isNullOrBlank()) "ещё не было" else value) + "."
+        }
+        return parts
+    }
+
+    private companion object {
+        val ENTITY_TITLES: List<Pair<String, String>> = listOf(
+            "note" to "заметок",
+            "journal" to "записей журнала",
+            "reminder" to "напоминаний",
+            "alarm" to "будильников",
+            "task" to "задач",
+            "list" to "списков",
+            "setting" to "настроек",
+            "event" to "событий",
         )
     }
 }

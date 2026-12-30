@@ -149,6 +149,9 @@ interface MediaController {
 
     /** «Что сейчас играет»: трек и исполнитель или null. */
     fun nowPlaying(): String?
+
+    /** Включить выбранный трек по content-uri из медиатеки. */
+    fun playTrack(uri: String): MediaResult = MediaResult.Failed("выбор трека не поддерживается")
 }
 
 sealed class CameraResult {
@@ -157,8 +160,19 @@ sealed class CameraResult {
     data class Failed(val reason: String) : CameraResult()
 }
 
+sealed class VideoResult {
+    data class Recorded(val path: String, val bytes: Long) : VideoResult()
+    data class NeedsPermission(val permission: String) : VideoResult()
+    object CameraBusy : VideoResult()
+    object NoCamera : VideoResult()
+    data class Failed(val reason: String) : VideoResult()
+}
+
 interface CameraPort {
     suspend fun shoot(selfie: Boolean): CameraResult
+
+    /** Записать видео длительностью seconds секунд в приватную папку приложения. */
+    suspend fun record(seconds: Int): VideoResult = VideoResult.Failed("запись видео не поддерживается")
 }
 
 data class PhotoItem(val name: String, val takenAtMillis: Long)
@@ -183,6 +197,10 @@ interface LocationProvider {
 
 interface Navigator {
     fun routeHome(): LaunchResult
+
+    /** Маршрут до точки: mode — "car" или "transit". */
+    fun route(latitude: Double, longitude: Double, mode: String): LaunchResult =
+        LaunchResult.Failed("маршрут по координатам не поддерживается")
 }
 
 data class WeatherDay(
@@ -267,6 +285,10 @@ sealed class PlacesResult {
 
 interface PlacesService {
     suspend fun nearestAtms(limit: Int): PlacesResult
+
+    /** Ближайшие места вида kind: "cafe", "fuel" или "charging". */
+    suspend fun nearest(kind: String, limit: Int): PlacesResult =
+        PlacesResult.Failed("поиск мест этого вида не поддерживается")
 }
 
 /** Подключённое устройство: Bluetooth или USB. */
