@@ -4,6 +4,8 @@ import net.jarvis.agent.core.ArgField
 import net.jarvis.agent.core.ArgType
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ArgsSchema
+import net.jarvis.agent.core.LowercaseNameNormalizer
+import net.jarvis.agent.core.NameNormalizer
 import net.jarvis.agent.core.Tool
 import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
@@ -186,6 +188,7 @@ class ChatScreenshotTool(
     private val capture: ScreenCapture,
     private val reader: ScreenReader,
     private val unread: UnreadSource,
+    private val normalizer: NameNormalizer = LowercaseNameNormalizer,
 ) : Tool {
 
     private var lastPath: String? = null
@@ -226,7 +229,7 @@ class ChatScreenshotTool(
                 failure = "failed",
             )
         }
-        if (!screen.mentions(contact)) {
+        if (!screen.mentions(normalizer.canonical(contact))) {
             return ToolResult(
                 ok = false,
                 message = "На экране не открыта переписка с " + contact + ". Открой чат и скажи снова — " +
@@ -276,6 +279,6 @@ class ChatScreenshotTool(
     private fun unreadCount(args: Args): Int? {
         val contact = args.text("contact")?.trim()
         if (contact.isNullOrEmpty()) return null
-        return unread.unreadCount(contact)
+        return unread.unreadCount(normalizer.canonical(contact))
     }
 }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import net.jarvis.agent.core.ArgValue
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.DeviceState
+import net.jarvis.agent.core.NameNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -366,7 +367,27 @@ class ChatScreenshotToolTest {
 
         tool.spec.level(args("Мама"), STATE)
 
-        assertEquals("Мама", unread.asked)
+        assertEquals("мама", unread.asked)
+    }
+
+    @Test
+    fun contactIsCanonicalizedBeforeMatching() = runBlocking {
+        val unread = FakeUnread(1)
+        val tool = ChatScreenshotTool(
+            FakeCapture(CaptureResult.Blank),
+            FakeReader(content("Telegram", "Мама", "Привет!")),
+            unread,
+            object : NameNormalizer {
+                override fun canonical(name: String): String = name.trim().lowercase().removeSuffix("ой")
+            },
+        )
+
+        assertEquals(3, tool.spec.level(args("мамой"), STATE))
+        assertEquals("мам", unread.asked)
+
+        val result = tool.execute(args("мамой"), "u1")
+
+        assertEquals("blank_frame", result.failure)
     }
 
     @Test
