@@ -10,15 +10,33 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import net.jarvis.agent.assistant.AssistantController
 import net.jarvis.agent.bridge.IntentFactory
+import net.jarvis.agent.bridge.LastEntryJournal
+import net.jarvis.agent.bridge.NotificationUnreadSource
 import net.jarvis.agent.bridge.NluNameNormalizer
 import net.jarvis.agent.bridge.SummaryProvider
 import net.jarvis.agent.core.DeviceState
+import net.jarvis.agent.core.GateConfig
+import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.core.SystemClock
+import net.jarvis.agent.core.ToolRegistry
+import net.jarvis.agent.core.tools.DecisionSnapshot
 import net.jarvis.agent.di.CancelHub
+import net.jarvis.agent.di.InsightHub
+import net.jarvis.agent.di.Stage1bPorts
+import net.jarvis.agent.di.VoiceHub
 import net.jarvis.agent.di.buildAgent
 import net.jarvis.agent.di.buildRegistry
+import net.jarvis.agent.export.SafExportSink
+import net.jarvis.agent.log.LogcatSink
 import net.jarvis.agent.nlu.Nlu
+import net.jarvis.agent.settings.SettingsController
+import net.jarvis.agent.settings.SettingsStore
+import net.jarvis.agent.settings.SharedPreferencesSettingsStore
+import net.jarvis.agent.tools.a11y.android.A11yScreenApps
+import net.jarvis.agent.tools.a11y.android.A11yScreenLocker
+import net.jarvis.agent.tools.a11y.android.A11yScreenReader
 import net.jarvis.agent.tools.a11y.android.AccessibilityScreenCapture
+import net.jarvis.agent.tools.a11y.android.MediaProjectionRecorder
 import net.jarvis.agent.tools.local.AlarmScheduler
 import net.jarvis.agent.tools.local.LocalStore
 import net.jarvis.agent.tools.local.android.SystemAlarmScheduler
@@ -26,14 +44,30 @@ import net.jarvis.agent.tools.local.db.JarvisDatabase
 import net.jarvis.agent.tools.local.db.RoomJournal
 import net.jarvis.agent.tools.local.db.RoomLocalStore
 import net.jarvis.agent.tools.system.CallState
+import net.jarvis.agent.tools.system.android.AndroidAppLauncher
 import net.jarvis.agent.tools.system.android.AndroidBatteryReader
 import net.jarvis.agent.tools.system.android.AndroidBrightnessController
+import net.jarvis.agent.tools.system.android.AndroidCalendarProvider
 import net.jarvis.agent.tools.system.android.AndroidCallControl
+import net.jarvis.agent.tools.system.android.AndroidCamera
 import net.jarvis.agent.tools.system.android.AndroidContactDirectory
+import net.jarvis.agent.tools.system.android.AndroidContactEditor
+import net.jarvis.agent.tools.system.android.AndroidDeviceInfo
 import net.jarvis.agent.tools.system.android.AndroidDialer
+import net.jarvis.agent.tools.system.android.AndroidDndController
 import net.jarvis.agent.tools.system.android.AndroidFlashlightController
+import net.jarvis.agent.tools.system.android.AndroidLocationProvider
+import net.jarvis.agent.tools.system.android.AndroidMediaController
+import net.jarvis.agent.tools.system.android.AndroidNavigator
+import net.jarvis.agent.tools.system.android.AndroidNotificationCenter
+import net.jarvis.agent.tools.system.android.AndroidPermissionInspector
+import net.jarvis.agent.tools.system.android.AndroidPhotoGallery
 import net.jarvis.agent.tools.system.android.AndroidRotationController
+import net.jarvis.agent.tools.system.android.AndroidSettingsLauncher
 import net.jarvis.agent.tools.system.android.AndroidVolumeController
+import net.jarvis.agent.tools.system.android.AndroidWorldClock
+import net.jarvis.agent.tools.system.android.OpenMeteoWeather
+import net.jarvis.agent.tools.system.android.ShizukuSystemToggles
 import net.jarvis.agent.tools.system.android.ShizukuWifiController
 import net.jarvis.agent.voice.android.AndroidSpeechRecognizer
 import net.jarvis.agent.voice.android.SystemTextToSpeech
@@ -45,6 +79,7 @@ class JarvisApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        JarvisLog.sink = LogcatSink()
         container = AppContainer(this)
     }
 }
@@ -56,15 +91,24 @@ class AppContainer(context: Context) {
     private val database = JarvisDatabase.build(appContext)
     private val dao = database.dao()
 
+    val settings: SettingsStore = SharedPreferencesSettingsStore(appContext)
     val store: LocalStore = RoomLocalStore(dao)
-    val journal = RoomJournal(dao)
+    val journal = LastEntryJournal(RoomJournal(dao))
     val scheduler: AlarmScheduler = SystemAlarmScheduler(appContext)
 
     private val callControl = AndroidCallControl(appContext)
     private val cancelHub = CancelHub()
+    private val insightHub = InsightHub()
+    private val voiceHub = VoiceHub()
     private val battery = AndroidBatteryReader(appContext)
+    private val normalizer = NluNameNormalizer()
+    private val location = AndroidLocationProvider(appContext)
+    private val gateConfig = GateConfig(strict = settings.load().strictMode)
 
-    private val registry = buildRegistry(
+    val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
+    val exportSink = SafExportSink(appContext, settings)
+
+    val registry: ToolRegistry = buildRegistry(
         store = store,
         scheduler = scheduler,
         journal = journal,
@@ -74,21 +118,51 @@ class AppContainer(context: Context) {
         wifi = ShizukuWifiController(appContext),
         brightness = AndroidBrightnessController(appContext),
         rotation = AndroidRotationController(appContext),
-        contacts = AndroidContactDirectory(appContext, NluNameNormalizer()),
+        contacts = AndroidContactDirectory(appContext, normalizer),
         dialer = AndroidDialer(appContext, callControl),
         callControl = callControl,
         capture = AccessibilityScreenCapture(appContext),
         cancelHandler = cancelHub,
+        stage1b = Stage1bPorts(
+            toggles = ShizukuSystemToggles(appContext),
+            dnd = AndroidDndController(appContext),
+            deviceInfo = AndroidDeviceInfo(appContext),
+            settings = AndroidSettingsLauncher(appContext),
+            apps = AndroidAppLauncher(appContext),
+            contactEditor = AndroidContactEditor(appContext, normalizer),
+            notifications = AndroidNotificationCenter(),
+            media = AndroidMediaController(appContext),
+            camera = AndroidCamera(appContext),
+            gallery = AndroidPhotoGallery(appContext),
+            location = location,
+            navigator = AndroidNavigator(appContext),
+            weather = OpenMeteoWeather(appContext, location),
+            worldClock = AndroidWorldClock(),
+            calendar = AndroidCalendarProvider(appContext),
+            permissions = AndroidPermissionInspector(appContext),
+            screenReader = A11yScreenReader(appContext),
+            screenLocker = A11yScreenLocker(appContext),
+            screenApps = A11yScreenApps(appContext),
+            recorder = MediaProjectionRecorder(appContext),
+            unread = NotificationUnreadSource(),
+            exportSink = exportSink,
+            insight = insightHub,
+            voice = voiceHub,
+        ),
+        clock = SystemClock,
+        normalizer = normalizer,
     )
 
-    private val agent = buildAgent(registry, journal, SystemClock)
+    private val agent = buildAgent(registry, journal, SystemClock, gateConfig)
+
+    val settingsController = SettingsController(settings, tts, gateConfig, registry)
 
     val controller = AssistantController(
         agent = agent,
         nlu = Nlu(),
         factory = IntentFactory(),
         stt = AndroidSpeechRecognizer(appContext),
-        tts = SystemTextToSpeech(appContext),
+        tts = tts,
         journal = journal,
         summary = SummaryProvider(store, battery, SystemClock),
         deviceState = { deviceState(appContext, callControl) },
@@ -97,6 +171,31 @@ class AppContainer(context: Context) {
 
     init {
         cancelHub.bind(controller::stopVoice, controller::isIdle)
+        insightHub.bind(
+            pending = { agent.pendingConfirmation()?.request?.prompt },
+            last = {
+                journal.lastEntry()?.let { entry ->
+                    DecisionSnapshot(
+                        phrase = entry.phrase,
+                        parse = entry.parse,
+                        confidence = entry.confidence,
+                        level = entry.level,
+                        decision = entry.decision,
+                        result = entry.result,
+                    )
+                }
+            },
+        )
+        voiceHub.bind(
+            stop = {
+                controller.stopVoice()
+                "Больше не слушаю."
+            },
+            listening = { controller.isListening() },
+            repeat = { controller.lastSpoken() },
+            volume = { tts.volume() },
+            changeVolume = { delta -> tts.setVolume(tts.volume() + delta) },
+        )
     }
 
     private fun deviceState(context: Context, control: AndroidCallControl): DeviceState = DeviceState(

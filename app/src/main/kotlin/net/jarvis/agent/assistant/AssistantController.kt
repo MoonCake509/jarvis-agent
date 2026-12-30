@@ -73,6 +73,7 @@ class AssistantController(
 
     private var counter = 0L
     private var confirmationJob: Job? = null
+    private var lastSpoken: String? = null
 
     private val session = ListeningSession(
         onPhrase = { text, confidence -> submit(text, confidence) },
@@ -111,6 +112,12 @@ class AssistantController(
     }
 
     fun isIdle(): Boolean = !stt.listening && agent.pendingConfirmation() == null
+
+    /** Слушает ли агент прямо сейчас: нужно команде «перестань слушать». */
+    fun isListening(): Boolean = stt.listening
+
+    /** Последняя фраза, сказанная вслух: команда «повтори». */
+    fun lastSpoken(): String? = lastSpoken
 
     /** Фраза владельца: разбор, гейт, выполнение, ответ. */
     fun submit(text: String, confidence: Double = 1.0) {
@@ -214,6 +221,7 @@ class AssistantController(
 
     private fun speak(text: String) {
         if (text.isBlank()) return
+        lastSpoken = text
         tts.speak(text)
     }
 
