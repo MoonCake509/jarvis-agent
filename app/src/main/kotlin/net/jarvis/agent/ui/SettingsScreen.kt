@@ -15,8 +15,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -35,7 +40,12 @@ fun SettingsScreen(
     onStrictChange: (Boolean) -> Unit,
     onPickExportFolder: () -> Unit,
     onExportNow: () -> Unit,
+    onSaveLlm: (String, String, String) -> Unit,
 ) {
+    var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
+    var llmModel by remember { mutableStateOf(state.llmModel) }
+    var llmToken by remember { mutableStateOf("") }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -90,6 +100,55 @@ fun SettingsScreen(
                     text = "Строгий: спрашиваю и на лёгких действиях",
                     selected = state.strictMode,
                     onClick = { onStrictChange(true) },
+                )
+            }
+
+            item { SectionTitle("Модель: шлюз LLM") }
+            item {
+                OutlinedTextField(
+                    value = llmBaseUrl,
+                    onValueChange = { llmBaseUrl = it },
+                    label = { Text("Адрес шлюза") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = llmModel,
+                    onValueChange = { llmModel = it },
+                    label = { Text("Модель") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = llmToken,
+                    onValueChange = { llmToken = it },
+                    label = { Text("Токен: хранится в Keystore") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(
+                        text = "Сохранить шлюз",
+                        onClick = {
+                            onSaveLlm(llmBaseUrl, llmModel, llmToken)
+                            llmToken = ""
+                        },
+                    )
+                }
+            }
+            item {
+                Hint(
+                    if (state.llmConfigured) {
+                        "Шлюз настроен: справочные вопросы и запасной разбор работают."
+                    } else {
+                        "Шлюз не настроен: без адреса, модели и токена модель недоступна."
+                    },
                 )
             }
 

@@ -69,6 +69,21 @@ import net.jarvis.agent.tools.system.android.AndroidWorldClock
 import net.jarvis.agent.tools.system.android.OpenMeteoWeather
 import net.jarvis.agent.tools.system.android.ShizukuSystemToggles
 import net.jarvis.agent.tools.system.android.ShizukuWifiController
+import net.jarvis.agent.bridge.FallbackRouter
+import net.jarvis.agent.di.Stage2Ports
+import net.jarvis.agent.di.registerStage2
+import net.jarvis.agent.llm.HttpLlmClient
+import net.jarvis.agent.llm.LlmLog
+import net.jarvis.agent.llm.LlmLogSink
+import net.jarvis.agent.llm.LlmRouter
+import net.jarvis.agent.llm.LlmSettings
+import net.jarvis.agent.settings.AppLlmSettings
+import net.jarvis.agent.settings.KeystoreTokenStore
+import net.jarvis.agent.settings.TokenStore
+import net.jarvis.agent.telegram.NotConnectedTelegramClient
+import net.jarvis.agent.tools.system.android.AndroidConnectedDevices
+import net.jarvis.agent.tools.system.android.AndroidSms
+import net.jarvis.agent.tools.system.android.OverpassPlaces
 import net.jarvis.agent.voice.android.AndroidSpeechRecognizer
 import net.jarvis.agent.voice.android.SystemTextToSpeech
 
@@ -80,6 +95,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         JarvisLog.sink = LogcatSink()
+        LlmLog.sink = JarvisLlmLogSink()
         container = AppContainer(this)
     }
 }
@@ -104,6 +120,12 @@ class AppContainer(context: Context) {
     private val normalizer = NluNameNormalizer()
     private val location = AndroidLocationProvider(appContext)
     private val gateConfig = GateConfig(strict = settings.load().strictMode)
+    private val contacts = AndroidContactDirectory(appContext, normalizer)
+    private val worldClock = AndroidWorldClock()
+
+    val tokens: TokenStore = KeystoreTokenStore(appContext)
+    val llmSettings: LlmSettings = AppLlmSettings(settings, tokens)
+    private val llmRouter = LlmRouter(HttpLlmClient(llmSettings))
 
     val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
     val exportSink = SafExportSink(appContext, settings)
@@ -118,7 +140,7 @@ class AppContainer(context: Context) {
         wifi = ShizukuWifiController(appContext),
         brightness = AndroidBrightnessController(appContext),
         rotation = AndroidRotationController(appContext),
-        contacts = AndroidContactDirectory(appContext, normalizer),
+        contacts = contacts,
         dialer = AndroidDialer(appContext, callControl),
         callControl = callControl,
         capture = AccessibilityScreenCapture(appContext),
@@ -137,7 +159,7 @@ class AppContainer(context: Context) {
             location = location,
             navigator = AndroidNavigator(appContext),
             weather = OpenMeteoWeather(appContext, location),
-            worldClock = AndroidWorldClock(),
+            worldClock = worldClock,
             calendar = AndroidCalendarProvider(appContext),
             permissions = AndroidPermissionInspector(appContext),
             screenReader = A11yScreenReader(appContext),
@@ -151,6 +173,20 @@ class AppContainer(context: Context) {
         ),
         clock = SystemClock,
         normalizer = normalizer,
+    )
+
+    private val stage2Registered = registerStage2(
+        registry = registry,
+        journal = journal,
+        contacts = contacts,
+        worldClock = worldClock,
+        stage2 = Stage2Ports(
+            telegram = NotConnectedTelegramClient(),
+            sms = AndroidSms(appContext),
+            places = OverpassPlaces(appContext, location),
+            devices = AndroidConnectedDevices(appContext),
+            router = llmRouter,
+        ),
     )
 
     private val agent = buildAgent(registry, journal, SystemClock, gateConfig)
@@ -167,6 +203,7 @@ class AppContainer(context: Context) {
         summary = SummaryProvider(store, battery, SystemClock),
         deviceState = { deviceState(appContext, callControl) },
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        fallback = FallbackRouter(llmRouter, registry),
     )
 
     init {
@@ -215,4 +252,10 @@ class AppContainer(context: Context) {
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
+}
+
+/** Факты о вызовах модели уходят в общий журнал диагностики: без токена и без текстов. */
+private class JarvisLlmLogSink : LlmLogSink {
+
+    override fun event(message: String) = JarvisLog.i("llm", message)
 }

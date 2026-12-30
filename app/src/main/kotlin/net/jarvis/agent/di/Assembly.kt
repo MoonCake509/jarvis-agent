@@ -9,7 +9,21 @@ import net.jarvis.agent.core.LowercaseNameNormalizer
 import net.jarvis.agent.core.NameNormalizer
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.ToolRegistry
+import net.jarvis.agent.bridge.LlmAskTool
 import net.jarvis.agent.core.tools.AgentCancelTool
+import net.jarvis.agent.core.tools.AgentForgetTool
+import net.jarvis.agent.llm.LlmRouter
+import net.jarvis.agent.telegram.TelegramClient
+import net.jarvis.agent.telegram.TelegramDeleteTool
+import net.jarvis.agent.telegram.TelegramForwardTool
+import net.jarvis.agent.telegram.TelegramFromTool
+import net.jarvis.agent.telegram.TelegramMarkReadTool
+import net.jarvis.agent.telegram.TelegramPinTool
+import net.jarvis.agent.telegram.TelegramReadTool
+import net.jarvis.agent.telegram.TelegramReplyTool
+import net.jarvis.agent.telegram.TelegramRevokeSessionTool
+import net.jarvis.agent.telegram.TelegramSearchTool
+import net.jarvis.agent.telegram.TelegramSendTool
 import net.jarvis.agent.core.tools.AgentInsight
 import net.jarvis.agent.core.tools.AgentPlanTool
 import net.jarvis.agent.core.tools.AgentRepeatTool
@@ -68,6 +82,9 @@ import net.jarvis.agent.tools.local.TaskRescheduleTool
 import net.jarvis.agent.tools.local.TimerCancelTool
 import net.jarvis.agent.tools.local.TimerCreateTool
 import net.jarvis.agent.tools.system.AndroidVersionTool
+import net.jarvis.agent.tools.system.AtmTool
+import net.jarvis.agent.tools.system.ConnectedDevicesReader
+import net.jarvis.agent.tools.system.ConnectedDevicesTool
 import net.jarvis.agent.tools.system.AppLauncher
 import net.jarvis.agent.tools.system.AppOpenTool
 import net.jarvis.agent.tools.system.BatteryReader
@@ -108,14 +125,18 @@ import net.jarvis.agent.tools.system.NotificationReadTool
 import net.jarvis.agent.tools.system.PermissionInspector
 import net.jarvis.agent.tools.system.PermissionsTool
 import net.jarvis.agent.tools.system.PhotoGallery
+import net.jarvis.agent.tools.system.PlacesService
 import net.jarvis.agent.tools.system.PhotosLastTool
 import net.jarvis.agent.tools.system.RouteHomeTool
 import net.jarvis.agent.tools.system.RotationController
 import net.jarvis.agent.tools.system.RotationTool
 import net.jarvis.agent.tools.system.SettingsLauncher
+import net.jarvis.agent.tools.system.SmsSender
+import net.jarvis.agent.tools.system.SmsSendTool
 import net.jarvis.agent.tools.system.SettingsOpenTool
 import net.jarvis.agent.tools.system.SystemToggle
 import net.jarvis.agent.tools.system.SystemTogglePort
+import net.jarvis.agent.tools.system.TimeZoneTool
 import net.jarvis.agent.tools.system.ToggleTool
 import net.jarvis.agent.tools.system.VolumeController
 import net.jarvis.agent.tools.system.VolumeTool
@@ -348,4 +369,46 @@ class VoiceHub : VoiceControl {
     override fun volumeLevel(): Int? = volume()
 
     override fun setVolumeDelta(delta: Int): Int? = changeVolume(delta)
+}
+
+/**
+ * Порты этапа 2: Telegram, SMS, банкоматы, подключённые устройства и модель.
+ * На телефоне здесь адаптеры модулей, в тестах — двойники.
+ */
+data class Stage2Ports(
+    val telegram: TelegramClient,
+    val sms: SmsSender,
+    val places: PlacesService,
+    val devices: ConnectedDevicesReader,
+    val router: LlmRouter? = null,
+)
+
+/**
+ * Инструменты этапа 2. Реестр блоков 1–2 не меняется: новые команды добавляются
+ * отдельной функцией, поэтому старые сборки и тесты остаются как есть.
+ */
+fun registerStage2(
+    registry: ToolRegistry,
+    journal: Journal,
+    contacts: ContactDirectory,
+    worldClock: WorldClock,
+    stage2: Stage2Ports,
+) {
+    registry.register(AgentForgetTool(journal))
+    registry.register(TelegramReadTool(stage2.telegram))
+    registry.register(TelegramFromTool(stage2.telegram))
+    registry.register(TelegramSendTool(stage2.telegram))
+    registry.register(TelegramReplyTool(stage2.telegram))
+    registry.register(TelegramForwardTool(stage2.telegram))
+    registry.register(TelegramDeleteTool(stage2.telegram))
+    registry.register(TelegramMarkReadTool(stage2.telegram))
+    registry.register(TelegramPinTool(stage2.telegram))
+    registry.register(TelegramSearchTool(stage2.telegram))
+    registry.register(TelegramRevokeSessionTool(stage2.telegram))
+    registry.register(SmsSendTool(contacts, stage2.sms))
+    registry.register(AtmTool(stage2.places))
+    registry.register(TimeZoneTool(worldClock))
+    registry.register(ConnectedDevicesTool(stage2.devices))
+    val router = stage2.router
+    if (router != null) registry.register(LlmAskTool(router))
 }

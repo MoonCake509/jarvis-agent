@@ -11,6 +11,11 @@ data class SettingsUiState(
     val volume: Int = AppSettings.DEFAULT_VOLUME,
     val strictMode: Boolean = false,
     val exportFolder: String? = null,
+    val llmBaseUrl: String = "",
+    val llmModel: String = "",
+    val llmTokenSaved: Boolean = false,
+    val llmConfigured: Boolean = false,
+    val telegramApiId: String = "",
     val tools: List<String> = emptyList(),
     val toolCount: Int = 0,
 )
@@ -24,6 +29,7 @@ class SettingsController(
     private val voice: VoiceSettings,
     private val gateConfig: GateConfig,
     private val registry: ToolRegistry,
+    private val tokens: TokenStore? = null,
 ) {
 
     fun state(): SettingsUiState {
@@ -34,12 +40,21 @@ class SettingsController(
             .entries
             .sortedBy { it.key }
             .map { entry -> entry.key + " — " + entry.value.size }
+        val provider = saved.llmProviders.firstOrNull { it.name == saved.llmProvider }
+            ?: saved.llmProviders.firstOrNull()
+        val tokenSaved = tokens?.token()?.isNotBlank() == true
         return SettingsUiState(
             voices = voice.voices(),
             selectedVoice = voice.selectedVoice() ?: saved.voice,
             volume = voice.volume(),
             strictMode = gateConfig.strict,
             exportFolder = saved.exportFolder,
+            llmBaseUrl = provider?.baseUrl.orEmpty(),
+            llmModel = provider?.model.orEmpty(),
+            llmTokenSaved = tokenSaved,
+            llmConfigured = provider != null && provider.baseUrl.isNotBlank() &&
+                provider.model.isNotBlank() && tokenSaved,
+            telegramApiId = saved.telegramApiId.orEmpty(),
             tools = tools,
             toolCount = announced.size,
         )
@@ -67,5 +82,30 @@ class SettingsController(
 
     fun setExportFolder(folder: String) {
         store.save(store.load().copy(exportFolder = folder))
+    }
+
+    /**
+     * Адрес и модель шлюза — в настройках, токен — в Keystore. Пустой токен
+     * сохранённый не трогает: чтобы сменить токен, введи новый.
+     */
+    fun saveLlm(baseUrl: String, model: String, token: String) {
+        val saved = store.load()
+        val entry = LlmProviderEntry(DEFAULT_PROVIDER, baseUrl.trim(), model.trim())
+        val updated = saved.llmProviders.filterNot { it.name == DEFAULT_PROVIDER } + entry
+        store.save(saved.copy(llmProviders = updated, llmProvider = DEFAULT_PROVIDER))
+        if (token.isNotBlank()) tokens?.save(token.trim())
+    }
+
+    fun clearLlmToken() {
+        tokens?.clear()
+    }
+
+    /** Ключи Telegram: api_id и api_hash лежат в настройках, не в коде. */
+    fun saveTelegramKeys(apiId: String, apiHash: String) {
+        store.save(store.load().copy(telegramApiId = apiId.trim(), telegramApiHash = apiHash.trim()))
+    }
+
+    private companion object {
+        const val DEFAULT_PROVIDER = "шлюз"
     }
 }

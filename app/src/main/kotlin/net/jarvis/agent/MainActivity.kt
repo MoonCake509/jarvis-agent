@@ -185,6 +185,10 @@ fun JarvisRoot(
                 settingsOpen = false
                 controller.submit("Экспортируй мои данные")
             },
+            onSaveLlm = { baseUrl, model, token ->
+                settings.saveLlm(baseUrl, model, token)
+                settingsState = settings.state()
+            },
         )
         else -> MainScreen(
             state = state,

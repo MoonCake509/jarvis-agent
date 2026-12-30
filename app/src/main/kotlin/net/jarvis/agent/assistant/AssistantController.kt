@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import net.jarvis.agent.bridge.FallbackRouter
 import net.jarvis.agent.bridge.IntentFactory
 import net.jarvis.agent.bridge.SummaryProvider
 import net.jarvis.agent.bridge.SummaryUi
@@ -22,7 +23,10 @@ import net.jarvis.agent.core.JournalEntry
 import net.jarvis.agent.core.MetaKind
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.Utterance
+import net.jarvis.agent.llm.RouterOutcome
+import net.jarvis.agent.llm.RouterRefusal
 import net.jarvis.agent.nlu.Nlu
+import net.jarvis.agent.nlu.ParseResult
 import net.jarvis.agent.voice.ListeningSession
 import net.jarvis.agent.voice.SpeechToText
 import net.jarvis.agent.voice.TextToSpeech
@@ -66,6 +70,7 @@ class AssistantController(
     private val deviceState: () -> DeviceState,
     private val scope: CoroutineScope,
     private val clock: Clock = SystemClock,
+    private val fallback: FallbackRouter? = null,
 ) {
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -127,10 +132,65 @@ class AssistantController(
         val utteranceId = "u-" + clock.nowMillis() + "-" + counter
         scope.launch {
             val parsed = nlu.parse(phrase, confidence)
+            val device = deviceState()
+            val router = fallback
+            if (parsed is ParseResult.NotUnderstood && router != null && !device.offline) {
+                applyModel(phrase, utteranceId, router, device)
+                return@launch
+            }
             val utterance = factory.toUtterance(parsed, phrase, utteranceId)
-            applyReply(agent.handle(utterance, deviceState()))
+            applyReply(agent.handle(utterance, device))
         }
     }
+
+    /**
+     * Фразу, которую не поняла грамматика, спрашиваем у модели. Команду она
+     * только предлагает: предложение проходит тот же гейт с подтверждением «да».
+     * Без сети и без настроенного шлюза отвечаем по-старому: «не понял».
+     */
+    private suspend fun applyModel(
+        phrase: String,
+        utteranceId: String,
+        router: FallbackRouter,
+        device: DeviceState,
+    ) {
+        when (val outcome = router.route(phrase)) {
+            is RouterOutcome.Command -> {
+                val intent = router.toIntent(outcome, utteranceId)
+                applyReply(agent.handle(Utterance.Command(intent), device))
+            }
+            is RouterOutcome.Answer -> {
+                recordModel(phrase, utteranceId, "llm: ответ", outcome.text)
+                show(spoken(outcome.text))
+            }
+            is RouterOutcome.Refused -> {
+                if (outcome.reason == RouterRefusal.NOT_CONFIGURED) {
+                    applyReply(agent.handle(Utterance.NotUnderstood(utteranceId, phrase, 1.0), device))
+                } else {
+                    recordModel(phrase, utteranceId, "llm: отказ " + outcome.reason.name, outcome.message)
+                    show(outcome.message)
+                }
+            }
+        }
+    }
+
+    private suspend fun recordModel(phrase: String, utteranceId: String, parse: String, message: String) {
+        journal.record(
+            JournalEntry(
+                timestampMillis = clock.nowMillis(),
+                utteranceId = utteranceId,
+                phrase = phrase,
+                parse = parse,
+                confidence = 1.0,
+                level = 0,
+                decision = "ответ модели",
+                result = message,
+            ),
+        )
+    }
+
+    private fun spoken(text: String): String =
+        if (text.length <= MAX_SPOKEN_CHARS) text else text.take(MAX_SPOKEN_CHARS) + "…"
 
     fun answerYes() = answer(ConfirmationAnswer.YES, "да")
 
@@ -246,5 +306,6 @@ class AssistantController(
 
     private companion object {
         const val JOURNAL_LIMIT = 50
+        const val MAX_SPOKEN_CHARS = 900
     }
 }
