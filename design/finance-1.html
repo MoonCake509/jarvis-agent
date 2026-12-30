@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Джарвис — Финансы, вариант 1 «Сводка сверху»</title>
+<style>
+:root{
+  --bg:#0B0D10;
+  --surface:#14171C;
+  --hairline:#22272E;
+  --text-1:#E8EAED;
+  --text-2:#A2A8AF;
+  --text-3:#7C838B;
+  --accent:#E8B15A;
+  --r-control:10px;
+  --r-card:14px;
+  --r-panel:18px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);color:var(--text-1);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:15px;line-height:1.4;-webkit-font-smoothing:antialiased;
+}
+.frame{width:390px;height:844px;position:relative;overflow:hidden;background:var(--bg)}
+.statusbar{height:44px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;
+  font-size:13px;color:var(--text-3);font-variant-numeric:tabular-nums}
+.screen{height:800px;padding:16px 24px 24px;display:flex;flex-direction:column;overflow:hidden}
+.display{font-size:28px;font-weight:600;line-height:1.2;letter-spacing:-0.01em}
+.body-large{font-size:17px;line-height:24px}
+.body{font-size:15px;line-height:21px}
+.caption{font-size:13px;line-height:18px}
+.t2{color:var(--text-2)}
+.t3{color:var(--text-3)}
+.accent{color:var(--accent)}
+.section{margin-top:16px;margin-bottom:4px;font-size:17px;line-height:24px;color:var(--text-1)}
+.bars{display:flex;align-items:flex-end;gap:4px;height:96px}
+.bar{flex:1;background:var(--accent);border-radius:var(--r-control);min-height:1px}
+.axis{display:flex;justify-content:space-between;margin-top:4px}
+.cat{margin-top:8px}
+.cat-head{display:flex;justify-content:space-between;align-items:baseline}
+.track{margin-top:4px;height:1px;background:var(--hairline);position:relative}
+.fill{position:absolute;left:0;top:0;height:1px;background:var(--accent)}
+.back{margin-top:auto;padding-top:8px}
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="statusbar"><span>9:41</span><span>64%</span></div>
+  <main class="screen">
+    <h1 class="display">Финансы</h1>
+    <p class="body-large t2" style="margin-top:8px">декабрь 2026</p>
+    <p class="display" style="margin-top:4px">42 800 ₽</p>
+    <p class="caption t3" style="margin-top:4px">Операций: 87. К прошлому периоду (38 100 ₽) — больше на 12,3%</p>
+
+    <p class="section">Динамика по дням</p>
+    <div class="bars" id="bars"></div>
+    <div class="axis caption t3"><span>01.12</span><span>30.12</span></div>
+
+    <p class="section">Категории</p>
+    <div id="cats"></div>
+
+    <p class="caption t3 back">Назад</p>
+  </main>
+</div>
+<script>
+var days = [820,1240,610,0,1450,980,730,1120,540,0,1680,890,620,1310,760,0,1540,1010,690,880,1420,0,1180,930,670,1590,840,1250,720,1090];
+var cats = [
+  {name:"Продукты", amount:"14 200 ₽", share:33},
+  {name:"Кафе", amount:"8 900 ₽", share:21},
+  {name:"Транспорт", amount:"6 100 ₽", share:14},
+  {name:"Жильё", amount:"5 400 ₽", share:13},
+  {name:"Подписки", amount:"2 300 ₽", share:5},
+  {name:"Прочее", amount:"5 900 ₽", share:14}
+];
+var max = Math.max.apply(null, days);
+var bars = document.getElementById('bars');
+days.forEach(function (value) {
+  var bar = document.createElement('span');
+  bar.className = 'bar';
+  bar.style.height = Math.max(1, Math.round(value / max * 96)) + 'px';
+  bars.appendChild(bar);
+});
+var list = document.getElementById('cats');
+cats.forEach(function (cat) {
+  var row = document.createElement('div');
+  row.className = 'cat';
+  row.innerHTML =
+    '<div class="cat-head"><span class="body">' + cat.name + '</span>' +
+    '<span class="body t2">' + cat.amount + '</span></div>' +
+    '<div class="track"><span class="fill" style="width:' + cat.share + '%"></span></div>' +
+    '<p class="caption t3" style="margin-top:4px">' + cat.share + '% от расходов</p>';
+  list.appendChild(row);
+});
+</script>
+</body>
+</html>
