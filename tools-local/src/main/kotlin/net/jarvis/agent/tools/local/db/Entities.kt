@@ -1,0 +1,74 @@
+package net.jarvis.agent.tools.local.db
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "alarms")
+data class AlarmEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val hour: Int,
+    val minute: Int,
+    val enabled: Boolean,
+    val daysMask: Int,
+    val label: String,
+    val dateEpochDay: Long?,
+    val skipEpochDay: Long?,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "timers")
+data class TimerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val durationMillis: Long,
+    val startedAtMillis: Long,
+    val endsAtMillis: Long,
+    val label: String,
+    val active: Boolean,
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val triggerAtMillis: Long,
+    val text: String,
+    val done: Boolean,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "notes")
+data class NoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val text: String,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "tasks")
+data class TaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val text: String,
+    val dueAtMillis: Long?,
+    val done: Boolean,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "list_items")
+data class ListItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val listName: String,
+    val text: String,
+    val checked: Boolean,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "journal")
+data class JournalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val timestampMillis: Long,
+    val utteranceId: String,
+    val phrase: String,
+    val parse: String,
+    val confidence: Double,
+    val level: Int,
+    val decision: String,
+    val result: String,
+)

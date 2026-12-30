@@ -1,0 +1,94 @@
+package net.jarvis.agent.tools.local.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+
+@Dao
+interface JarvisDao {
+
+    @Query("SELECT * FROM alarms ORDER BY hour, minute, id")
+    suspend fun alarms(): List<AlarmEntity>
+
+    @Query("SELECT * FROM alarms WHERE id = :id")
+    suspend fun alarm(id: Long): AlarmEntity?
+
+    @Insert
+    suspend fun insertAlarm(entity: AlarmEntity): Long
+
+    @Update
+    suspend fun updateAlarm(entity: AlarmEntity): Int
+
+    @Query("DELETE FROM alarms WHERE id = :id")
+    suspend fun deleteAlarm(id: Long): Int
+
+    @Query("SELECT * FROM timers ORDER BY id")
+    suspend fun timers(): List<TimerEntity>
+
+    @Query("SELECT * FROM timers WHERE id = :id")
+    suspend fun timer(id: Long): TimerEntity?
+
+    @Insert
+    suspend fun insertTimer(entity: TimerEntity): Long
+
+    @Update
+    suspend fun updateTimer(entity: TimerEntity): Int
+
+    @Query("SELECT * FROM reminders ORDER BY triggerAtMillis, id")
+    suspend fun reminders(): List<ReminderEntity>
+
+    @Query("SELECT * FROM reminders WHERE id = :id")
+    suspend fun reminder(id: Long): ReminderEntity?
+
+    @Insert
+    suspend fun insertReminder(entity: ReminderEntity): Long
+
+    @Update
+    suspend fun updateReminder(entity: ReminderEntity): Int
+
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteReminder(id: Long): Int
+
+    @Query("SELECT * FROM notes ORDER BY id")
+    suspend fun notes(): List<NoteEntity>
+
+    @Query("SELECT * FROM notes WHERE id = :id")
+    suspend fun note(id: Long): NoteEntity?
+
+    @Insert
+    suspend fun insertNote(entity: NoteEntity): Long
+
+    @Query("DELETE FROM notes WHERE id = :id")
+    suspend fun deleteNote(id: Long): Int
+
+    @Query("SELECT * FROM tasks ORDER BY id")
+    suspend fun tasks(): List<TaskEntity>
+
+    @Insert
+    suspend fun insertTask(entity: TaskEntity): Long
+
+    @Update
+    suspend fun updateTask(entity: TaskEntity): Int
+
+    @Query("SELECT * FROM list_items WHERE listName = :listName ORDER BY id")
+    suspend fun listItems(listName: String): List<ListItemEntity>
+
+    @Insert
+    suspend fun insertListItem(entity: ListItemEntity): Long
+
+    @Update
+    suspend fun updateListItem(entity: ListItemEntity): Int
+
+    @Query("DELETE FROM list_items WHERE listName = :listName")
+    suspend fun clearList(listName: String): Int
+
+    @Insert
+    suspend fun insertJournal(entity: JournalEntity): Long
+
+    @Query("SELECT * FROM journal ORDER BY id DESC LIMIT :limit")
+    suspend fun recentJournal(limit: Int): List<JournalEntity>
+
+    @Query("SELECT COUNT(*) FROM journal")
+    suspend fun journalSize(): Int
+}
