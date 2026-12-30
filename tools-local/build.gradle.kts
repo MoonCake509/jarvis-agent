@@ -24,8 +24,9 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
+    // База — публичный тип модуля: потребителю нужен Room в classpath.
+    api(libs.androidx.room.runtime)
+    api(libs.androidx.room.ktx)
     implementation(libs.kotlinx.coroutines.core)
     ksp(libs.androidx.room.compiler)
 
