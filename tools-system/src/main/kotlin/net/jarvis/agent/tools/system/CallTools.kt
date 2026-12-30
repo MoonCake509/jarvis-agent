@@ -7,6 +7,7 @@ import net.jarvis.agent.core.ArgsSchema
 import net.jarvis.agent.core.Clarifiable
 import net.jarvis.agent.core.Clarification
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 
@@ -21,6 +22,8 @@ class CallDialTool(
 
     override val spec = ToolSpec(
         id = "call.dial",
+        title = "позвонить",
+        category = ToolCategory.CONNECT,
         args = ArgsSchema.of(
             ArgField("name", ArgType.TEXT, required = false),
             ArgField("nameKey", ArgType.TEXT, required = false),
@@ -163,6 +166,8 @@ class CallAnswerTool(private val callControl: CallControl) : Tool {
 
     override val spec = ToolSpec(
         id = "call.answer",
+        title = "ответить на звонок",
+        category = ToolCategory.CONNECT,
         args = ArgsSchema.EMPTY,
         level = { _, device -> if (device.incomingCall) 0 else 1 },
         offline = true,
@@ -200,6 +205,8 @@ class CallRejectTool(private val callControl: CallControl) : Tool {
 
     override val spec = ToolSpec(
         id = "call.reject",
+        title = "сбросить звонок",
+        category = ToolCategory.CONNECT,
         args = ArgsSchema.EMPTY,
         level = { _, device -> if (device.incomingCall) 0 else 1 },
         offline = true,

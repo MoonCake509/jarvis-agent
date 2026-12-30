@@ -9,6 +9,7 @@ import net.jarvis.agent.core.Clarifiable
 import net.jarvis.agent.core.Clarification
 import net.jarvis.agent.core.InverseAction
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 import kotlin.math.abs
@@ -18,6 +19,8 @@ class FlashlightTool(private val controller: FlashlightController) : Tool {
 
     override val spec = ToolSpec(
         id = "flashlight.set",
+        title = "фонарик",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.of(ArgField("on", ArgType.FLAG)),
         level = { _, _ -> 1 },
         offline = true,
@@ -69,6 +72,8 @@ class BatteryStatusTool(private val reader: BatteryReader) : Tool {
 
     override val spec = ToolSpec(
         id = "battery.status",
+        title = "заряд батареи",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.EMPTY,
         level = { _, _ -> 0 },
         offline = true,
@@ -102,6 +107,8 @@ class VolumeTool(private val controller: VolumeController) : Tool, Clarifiable {
 
     override val spec = ToolSpec(
         id = "volume.set",
+        title = "громкость",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.of(
             ArgField("percent", ArgType.NUMBER, required = false),
             ArgField("delta", ArgType.NUMBER, required = false),
@@ -218,6 +225,8 @@ class WifiTool(private val controller: WifiController) : Tool {
 
     override val spec = ToolSpec(
         id = "wifi.set",
+        title = "Wi-Fi",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.of(ArgField("on", ArgType.FLAG)),
         level = { _, _ -> 1 },
         offline = true,
@@ -272,6 +281,8 @@ class BrightnessTool(private val controller: BrightnessController) : Tool, Clari
 
     override val spec = ToolSpec(
         id = "brightness.set",
+        title = "яркость",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.of(
             ArgField("percent", ArgType.NUMBER, required = false),
             ArgField("delta", ArgType.NUMBER, required = false),
@@ -356,6 +367,8 @@ class RotationTool(private val controller: RotationController) : Tool {
 
     override val spec = ToolSpec(
         id = "rotation.set",
+        title = "автоповорот",
+        category = ToolCategory.DEVICE,
         args = ArgsSchema.of(ArgField("on", ArgType.FLAG)),
         level = { _, _ -> 1 },
         offline = true,

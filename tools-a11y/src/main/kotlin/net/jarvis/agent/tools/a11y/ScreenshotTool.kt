@@ -3,6 +3,7 @@ package net.jarvis.agent.tools.a11y
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ArgsSchema
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 import java.io.File
@@ -12,6 +13,8 @@ class ScreenshotTool(private val capture: ScreenCapture) : Tool {
 
     override val spec = ToolSpec(
         id = "screen.screenshot",
+        title = "скриншот экрана",
+        category = ToolCategory.SCREEN,
         args = ArgsSchema.EMPTY,
         level = { _, _ -> 0 },
         offline = true,
