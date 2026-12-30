@@ -8,9 +8,9 @@ from pydantic import BaseModel, field_validator
 
 from . import clock
 from .deps import get_conn
+from .digest import build_digest, build_report
 from .errors import not_found, validation_error
 from .finance import service as finance_service
-from .health import build_summary as health_summary
 from .schedule import is_due, next_run, parse_schedule
 from .utils import iso_dt, parse_dt
 
@@ -74,6 +74,19 @@ def _mail_unread(request: Request):
         return None
 
 
+def _report_period(row: sqlite3.Row, payload) -> str:
+    if isinstance(payload, dict) and payload.get("period") in ("week", "month", "today", "yesterday"):
+        return str(payload["period"])
+    try:
+        sched = parse_schedule(row["schedule"])
+    except ValueError:
+        return "month"
+    # Недельный отчёт — для cron с указанным днём недели (например «cron 0 9 * * 1»).
+    if sched.kind == "cron" and sched.weekday is not None:
+        return "week"
+    return "month"
+
+
 def execute_task(conn: sqlite3.Connection, request: Request, row: sqlite3.Row, now) -> dict:
     kind = row["kind"]
     today = now.date()
@@ -82,22 +95,32 @@ def execute_task(conn: sqlite3.Connection, request: Request, row: sqlite3.Row, n
     except (ValueError, TypeError):
         payload = {}
     if kind == "morning_digest":
+        dg = build_digest(conn, "morning", today, now=now)
         s = finance_service.build_summary(conn, "today", today)
-        h = health_summary(conn, today)
+        h = dg["sections"]["health"]
         return {
             "kind": kind,
+            "digest_kind": "morning",
             "date": today.isoformat(),
+            "generated_at": dg["generated_at"],
+            "sections": dg["sections"],
+            "text": dg["text"],
             "finance": {"spent_today": s["total"], "transactions": s["count"]},
             "health": {"steps": h["steps"], "sleep_hours": h["sleep_hours"], "weight_kg": h["weight_kg"]},
             "mail_unread": _mail_unread(request),
             "unpaid_bills": finance_service.unpaid_bills_count(conn),
         }
     if kind == "evening_digest":
+        dg = build_digest(conn, "evening", today, now=now)
         s = finance_service.build_summary(conn, "today", today)
-        h = health_summary(conn, today)
+        h = dg["sections"]["health"]
         return {
             "kind": kind,
+            "digest_kind": "evening",
             "date": today.isoformat(),
+            "generated_at": dg["generated_at"],
+            "sections": dg["sections"],
+            "text": dg["text"],
             "finance": {"spent_today": s["total"], "by_category": s["by_category"]},
             "health": {"steps": h["steps"], "calories": h["calories"], "water_ml": h["water_ml"]},
             "unpaid_bills": finance_service.unpaid_bills_count(conn),
@@ -105,8 +128,20 @@ def execute_task(conn: sqlite3.Connection, request: Request, row: sqlite3.Row, n
     if kind == "reminder":
         return {"kind": kind, "title": row["title"], "payload": payload}
     if kind == "report":
-        s = finance_service.build_summary(conn, "month", today)
-        return {"kind": kind, "month": today.strftime("%Y-%m"), "finance": s}
+        period = _report_period(row, payload)
+        rep = build_report(conn, period, today, now=now)
+        result = {
+            "kind": kind,
+            "period": rep["period"],
+            "date": rep["date"],
+            "generated_at": rep["generated_at"],
+            "finance": rep["finance"],
+            "subscriptions": rep["subscriptions"],
+            "text": rep["text"],
+        }
+        if rep["period"] == "month":
+            result["month"] = today.strftime("%Y-%m")
+        return result
     return {"kind": kind, "note": "неизвестный тип задачи"}
 
 

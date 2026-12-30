@@ -1,0 +1,205 @@
+from conftest import API, TOKEN
+
+PAGES = {
+    "/web/": "Сводка",
+    "/web/finance": "Финансы",
+    "/web/health": "Здоровье",
+    "/web/tasks": "Задачи",
+}
+
+
+def login(client):
+    r = client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    return r
+
+
+def test_pages_redirect_to_login_without_session(client):
+    for path in PAGES:
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 302, (path, r.status_code)
+        assert r.headers["location"] == "/web/login"
+
+
+def test_root_web_redirects_to_login_without_session(client):
+    r = client.get("/web", follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/web/login"
+
+
+def test_login_page_available_without_session(client):
+    r = client.get("/web/login")
+    assert r.status_code == 200
+    assert "Вход" in r.text
+    assert "token" in r.text
+
+
+def test_login_wrong_token_rejected(client):
+    r = client.post("/web/login", data={"token": "nope"}, follow_redirects=False)
+    assert r.status_code == 401
+    assert "Неверный токен" in r.text
+    assert "jarvis_session" not in r.cookies
+    assert client.get("/web/", follow_redirects=False).status_code == 302
+
+
+def test_login_missing_token_rejected(client):
+    r = client.post("/web/login", data={}, follow_redirects=False)
+    assert r.status_code == 401
+    assert client.get(API + "/web/summary").status_code == 401
+
+
+def test_login_json_wrong_token(client):
+    r = client.post("/web/login", json={"token": "nope"})
+    assert r.status_code == 401
+    assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_login_sets_httponly_cookie_and_redirects(client):
+    r = login(client)
+    assert r.headers["location"] == "/web/"
+    cookie = r.headers.get("set-cookie", "")
+    assert "jarvis_session=" in cookie
+    assert "HttpOnly" in cookie
+    assert client.get("/web/").status_code == 200
+    # Уже авторизован — страница входа перебрасывает на сводку.
+    r2 = client.get("/web/login", follow_redirects=False)
+    assert r2.status_code == 302
+    assert r2.headers["location"] == "/web/"
+
+
+def test_login_json_sets_cookie(client):
+    r = client.post("/web/login", json={"token": TOKEN})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+    assert "jarvis_session" in r.cookies
+    assert client.get("/web/").status_code == 200
+
+
+def test_pages_after_login_have_markers(client):
+    login(client)
+    for path, marker in PAGES.items():
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert marker in r.text, (path, marker)
+        assert "app.js" in r.text
+        assert "app.css" in r.text
+        assert "http://" not in r.text and "https://" not in r.text
+
+
+def test_assets_served(client):
+    css = client.get("/web/assets/app.css")
+    assert css.status_code == 200
+    assert "text/css" in css.headers["content-type"]
+    js = client.get("/web/assets/app.js")
+    assert js.status_code == 200
+    assert "javascript" in js.headers["content-type"]
+    assert "api/v1/web" in js.text
+    assert client.get("/web/assets/nope.js").status_code == 404
+
+
+def test_garbage_cookie_redirects(client):
+    client.cookies.set("jarvis_session", "garbage")
+    r = client.get("/web/", follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"] == "/web/login"
+    r = client.get(API + "/web/summary")
+    assert r.status_code == 401
+
+
+def test_logout_clears_session(client):
+    login(client)
+    assert client.get("/web/").status_code == 200
+    r = client.post("/web/logout", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/web/login"
+    assert client.get("/web/", follow_redirects=False).status_code == 302
+    r = client.get(API + "/web/summary")
+    assert r.status_code == 401
+
+
+def test_web_api_requires_auth(client):
+    for path in [
+        "/api/v1/web/summary",
+        "/api/v1/web/summary?period=week",
+        "/api/v1/web/finance",
+        "/api/v1/web/health",
+        "/api/v1/web/tasks",
+    ]:
+        r = client.get(path)
+        assert r.status_code == 401, path
+        assert r.json()["error"]["code"] == "unauthorized"
+
+
+def test_web_api_rejects_wrong_bearer(client):
+    r = client.get(API + "/web/summary", headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 403
+
+
+def test_web_api_with_bearer(client, auth):
+    day = client.get(API + "/web/summary?period=day&date=2026-12-30", headers=auth)
+    assert day.status_code == 200, day.text
+    body = day.json()
+    assert body["period"] == "day"
+    assert body["kind"] == "evening"
+    assert body["date"] == "2026-12-30"
+    assert set(body["sections"].keys()) == {"weather", "calendar", "tasks", "finance", "health"}
+    assert body["text"]
+    week = client.get(API + "/web/summary?period=week", headers=auth).json()
+    assert week["period"] == "week"
+    assert week["kind"] == "week"
+    finance = client.get(API + "/web/finance", headers=auth)
+    assert finance.status_code == 200
+    fb = finance.json()
+    assert fb["period"] == "week"
+    assert "summary" in fb and "total" in fb and "subscriptions" in fb
+    health = client.get(API + "/web/health", headers=auth).json()
+    assert "steps" in health and "tracker" in health
+    tasks = client.get(API + "/web/tasks", headers=auth).json()
+    assert tasks["items"] == []
+    assert tasks["sync_items"] == []
+    assert tasks["total"] == 0
+    assert client.get(API + "/web/summary?period=month", headers=auth).status_code == 422
+    assert client.get(API + "/web/summary?date=bad", headers=auth).status_code == 422
+    assert client.get(API + "/web/finance?period=bad", headers=auth).status_code == 422
+
+
+def test_web_api_with_session_cookie(client):
+    r = client.post("/web/login", json={"token": TOKEN})
+    assert r.status_code == 200
+    assert client.get(API + "/web/summary?period=day").status_code == 200
+    assert client.get(API + "/web/finance?period=month").status_code == 200
+    assert client.get(API + "/web/health").status_code == 200
+    assert client.get(API + "/web/tasks").status_code == 200
+
+
+def test_web_api_returns_real_data(client, auth):
+    client.post(API + "/finance/transactions", json={"amount": -500, "category": "еда", "date": "2026-12-30"}, headers=auth)
+    client.post(
+        API + "/weather/report",
+        json={"temp_c": -3, "condition": "снег", "at": "2026-12-30T08:00:00"},
+        headers=auth,
+    )
+    client.post(
+        API + "/sync/push",
+        json={
+            "device": "phone-1",
+            "changes": [
+                {"type": "event", "id": "e-1", "updated_at": "2026-12-30T08:00:00", "deleted": False, "payload": {"title": "Врач", "date": "2026-12-30"}},
+                {"type": "task", "id": "t-1", "updated_at": "2026-12-30T08:00:00", "deleted": False, "payload": {"title": "Сделать отчёт", "date": "2026-12-30"}},
+            ],
+        },
+        headers=auth,
+    )
+    client.post(API + "/tasks", json={"kind": "reminder", "title": "Позвонить", "schedule": "daily 09:00"}, headers=auth)
+    summary = client.get(API + "/web/summary?period=day&date=2026-12-30", headers=auth).json()
+    assert summary["sections"]["weather"]["temp_c"] == -3
+    assert summary["sections"]["calendar"][0]["title"] == "Врач"
+    assert summary["sections"]["finance"]["summary"]["total"] == 500.0
+    assert "Врач" in summary["text"]
+    finance = client.get(API + "/web/finance?period=today&date=2026-12-30", headers=auth).json()
+    assert finance["total"] == 500.0
+    assert finance["by_category"][0]["category"] == "еда"
+    tasks = client.get(API + "/web/tasks", headers=auth).json()
+    assert len(tasks["items"]) == 1
+    assert tasks["sync_items"][0]["id"] == "t-1"
+    assert tasks["total"] == 2

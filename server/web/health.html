@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Здоровье — Jarvis</title>
+  <link rel="stylesheet" href="/web/assets/app.css">
+</head>
+<body data-page="health">
+<header>
+  <span class="brand">Jarvis</span>
+  <nav>
+    <a href="/web/">Сводка</a>
+    <a href="/web/finance">Финансы</a>
+    <a href="/web/health" class="active">Здоровье</a>
+    <a href="/web/tasks">Задачи</a>
+  </nav>
+  <span class="spacer"></span>
+  <form method="post" action="/web/logout"><button type="submit">Выйти</button></form>
+</header>
+<main>
+<h1>Здоровье</h1>
+<div class="row">
+  <input type="date" id="health-date" aria-label="Дата">
+  <button id="health-refresh" type="button">Обновить</button>
+</div>
+<div id="health-body"><p class="muted">Загрузка…</p></div>
+</main>
+<script src="/web/assets/app.js"></script>
+</body>
+</html>

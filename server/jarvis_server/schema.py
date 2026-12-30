@@ -153,6 +153,64 @@ CREATE TABLE IF NOT EXISTS notes (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Синхронизация v2: состояние сущностей, журнал конфликтов и служебные метаданные (seq, last_push, last_pull).
+CREATE TABLE IF NOT EXISTS sync_entities (
+  type TEXT NOT NULL,
+  id TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  version INTEGER NOT NULL DEFAULT 1,
+  payload TEXT,
+  seq INTEGER NOT NULL,
+  device TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (type, id)
+);
+CREATE INDEX IF NOT EXISTS ix_sync_entities_seq ON sync_entities(seq);
+CREATE INDEX IF NOT EXISTS ix_sync_entities_type_seq ON sync_entities(type, seq);
+
+CREATE TABLE IF NOT EXISTS sync_conflicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  incoming_updated_at TEXT NOT NULL,
+  stored_updated_at TEXT NOT NULL,
+  incoming_version INTEGER,
+  stored_version INTEGER NOT NULL,
+  resolution TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_sync_conflicts_entity ON sync_conflicts(type, entity_id);
+
+CREATE TABLE IF NOT EXISTS sync_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Трекер: показатели от будущего носимого устройства (интерфейс приёма, без железа).
+CREATE TABLE IF NOT EXISTS tracker_metrics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL,
+  value REAL NOT NULL,
+  unit TEXT NOT NULL DEFAULT '',
+  at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'tracker',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_tracker_metrics_kind_at ON tracker_metrics(kind, at);
+
+-- Погода: отчёты, присланные клиентом/интеграцией; сервер сам погоду не запрашивает.
+CREATE TABLE IF NOT EXISTS weather_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  temp_c REAL NOT NULL,
+  feels_like_c REAL,
+  condition TEXT NOT NULL DEFAULT '',
+  wind_ms REAL,
+  at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_weather_reports_at ON weather_reports(at);
 """
 
 # Таблицы, которые попадают в резервную копию (в порядке восстановления).
@@ -171,4 +229,9 @@ DATA_TABLES = [
     "flights",
     "tasks",
     "notes",
+    "sync_meta",
+    "sync_entities",
+    "sync_conflicts",
+    "tracker_metrics",
+    "weather_reports",
 ]

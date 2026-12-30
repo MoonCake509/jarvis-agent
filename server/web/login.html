@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход — Jarvis</title>
+  <link rel="stylesheet" href="/web/assets/app.css">
+</head>
+<body data-page="login">
+<main style="max-width:420px;margin-top:12vh">
+  <div class="card">
+    <h1>Вход в Jarvis</h1>
+    <p class="muted">Введите токен сервера (JARVIS_TOKEN). Он сохранится в сессионной cookie HttpOnly.</p>
+    <form method="post" action="/web/login">
+      <div class="row">
+        <input type="password" name="token" placeholder="Токен сервера" autocomplete="current-password" autofocus required>
+      </div>
+      <div class="row">
+        <button type="submit" class="primary">Войти</button>
+      </div>
+    </form>
+    <div id="login-error" class="error" hidden></div>
+  </div>
+</main>
+</body>
+</html>

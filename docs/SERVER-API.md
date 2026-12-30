@@ -1,8 +1,11 @@
 # Контракт API сервера Jarvis (этап 4)
 
-Версия API — `/api/v1`. Все эндпоинты требуют заголовок `Authorization: Bearer <токен>`.
-Открытых эндпоинтов нет: без токена — `401` и тело
-`{"error": {"code": "unauthorized", "message": "..."}}`.
+Версия API — `/api/v1`. Все эндпоинты требуют заголовок `Authorization: Bearer <токен>`,
+кроме страниц веб-клиента `/web/login` и статики `/web/assets/*` и JSON-эндпоинтов
+`/api/v1/web/*`, которые дополнительно принимают сессионную cookie веб-клиента.
+Без авторизации — `401` и тело
+`{"error": {"code": "unauthorized", "message": "..."}}` (страницы `/web/*` без сессии —
+редирект `302` на `/web/login`).
 
 Формат ошибок единый:
 
@@ -126,8 +129,17 @@
 | POST | `/tasks/{id}/run` | — | `{"ran": true, "result": {...}}` |
 | GET | `/tasks/due` | `now` (ISO) | `{"items": [...]}` |
 
-`schedule` — либо `daily HH:MM`, либо `cron M H * * *` (минуты и часы, без
-секунд), либо `at <ISO>`. Расчёт следующего запуска — отдельный модуль с тестами.
+`schedule` — либо `daily HH:MM`, либо `cron M H * * *` (каждый день), либо
+`cron M H * * DOW` (раз в неделю; DOW 0–7, 0 и 7 — воскресенье, 1 — понедельник),
+либо `at <ISO>`. Расчёт следующего запуска — отдельный модуль с тестами.
+
+Результат запуска:
+- `morning_digest` / `evening_digest` — сводка из общего билдера: `{"kind": "morning_digest"|"evening_digest",
+  "digest_kind": "morning"|"evening", "date", "generated_at", "sections": {...}, "text": "...",`
+  плюс прежние поля `finance`, `health`, `mail_unread`, `unpaid_bills`;
+- `report` — `{"kind": "report", "period": "month"|"week"|"today"|"yesterday", "finance": {...}, "subscriptions": [...], "text": "..."}`;
+  период по умолчанию `month`, для `cron M H * * DOW` — `week`; можно задать `payload.period`.
+  Для `period = "month"` добавляется поле `month: "YYYY-MM"`.
 
 ## Резервные копии
 
@@ -150,6 +162,105 @@
 | POST | `/sync/notes` | `{"items": [{"client_id", "kind": "note\|journal", "text", "created_at", "updated_at"}]}` | `{"accepted": 0, "updated": 0, "ids": [...]}` |
 | GET | `/sync/notes` | `since` | `{"items": [...], "total": 0}` |
 | GET | `/sync/status` | — | `{"notes": 0, "journal": 0, "last_sync": "...", "server_time": "..."}` |
+
+## Синхронизация v2 (двусторонняя, курсор + версия)
+
+Разрешённые типы сущностей: `note`, `journal`, `reminder`, `alarm`, `task`, `list`,
+`setting`, `event`. Неизвестный тип — `422`.
+
+| Метод | Путь | Запрос | Ответ |
+| --- | --- | --- | --- |
+| POST | `/sync/push` | `{"device": "phone-1", "changes": [{"type", "id", "updated_at", "deleted": false, "base_version": 2, "payload": {...}}]}` | `{"cursor": 42, "applied": 1, "unchanged": 0, "stale": 0, "results": [{"type", "id", "status": "applied\|unchanged\|stale", "version": 3, "updated_at": "..."}]}` |
+| GET | `/sync/pull` | `cursor=0`, `limit=200` (1..1000), `types=note,journal` | `{"cursor": 42, "has_more": false, "server_time": "...", "changes": [{"type", "id", "updated_at", "deleted", "version", "payload"}]}` |
+| GET | `/sync/conflicts` | `limit=50` (1..1000) | `{"items": [{"id", "type", "entity_id", "incoming_updated_at", "stored_updated_at", "incoming_version", "stored_version", "resolution", "at"}], "total": N}` |
+| GET | `/sync/status` | — | `{"notes", "journal", "last_sync", "server_time", "cursor", "entities": {"note": 3, ...}, "conflicts": N, "last_push", "last_pull"}` |
+
+Правила разрешения конфликтов (last-write-wins с версией):
+- `incoming.updated_at > stored.updated_at` — применить, `version = stored.version + 1`;
+- `incoming.updated_at < stored.updated_at` — статус `stale`, хранимое значение не меняется,
+  конфликт с `resolution = "kept_server"`;
+- время совпадает и `payload`/`deleted` совпадают — `unchanged`, версия не меняется;
+- время совпадает, но содержимое отличается — применить (клиент выигрывает), `version + 1`,
+  конфликт `resolution = "same_time_client_wins"`;
+- если `base_version` не совпал с текущей версией и клиент выигрывает по времени —
+  применить, конфликт `resolution = "lww_over_base_version"`.
+
+`deleted: true` — tombstone (`payload` может быть `null`), запись участвует в pull.
+`cursor` — глобальная монотонная последовательность `seq`: pull отдаёт изменения с
+`seq > cursor` строго по возрастанию `seq`; `cursor` в ответе — максимальный `seq`
+выдачи (или текущий `seq` сервера, если изменений нет). Валидация: `type` из списка,
+`id` непустой (≤ 200 символов), `updated_at` — ISO-8601, `payload` — объект или `null`
+(≤ 64 КБ), `limit` 1..1000; иначе `422`.
+
+Старый протокол `/sync/notes` сохранён без изменений.
+
+## Сводки
+
+| Метод | Путь | Запрос | Ответ |
+| --- | --- | --- | --- |
+| GET | `/digest/morning` | `date=YYYY-MM-DD` (по умолчанию сегодня) | `{"kind": "morning", "date", "generated_at", "sections": {"weather", "calendar", "tasks", "finance", "health"}, "text": "..."}` |
+| GET | `/digest/evening` | `date` | то же, `kind: "evening"` |
+| GET | `/digest/week` | `date` | то же, `kind: "week"` (неделя пн–вс, содержащая дату) |
+
+Состав секций:
+- `weather` — последний отчёт `/weather/report` либо `null` (в `text` — «погода не обновлялась»);
+- `calendar` — синхронизированные `event` на дату/неделю (пусто — «в календаре пусто»);
+- `tasks` — синхронизированные `task`/`reminder`/`alarm` на дату/неделю (`source: "sync"`) и
+  включённые серверные фоновые задачи, чей `next_run` попадает на дату/неделю (`source: "server"`);
+- `finance` — `{"period": "yesterday"|"today"|"week", "summary": {...как /finance/summary}, "subscriptions": [...]}`
+  (для morning дополнительно `"today": {...}`); подписки — активные, с ближайшим `next_charge`;
+- `health` — для дня `{...как /health/summary}` с подмешанными показателями трекера
+  (шаги — максимум за день, остальное — последнее значение); для недели —
+  `{"from", "to", "steps_total", "steps_avg", "sleep_hours_avg", "weight_kg", "pulse_avg", "calories_total", "days": [...]}`.
+
+## Сигналы об аномалиях
+
+| Метод | Путь | Запрос | Ответ |
+| --- | --- | --- | --- |
+| GET | `/anomalies` | `now` (ISO), `weeks=4` (1..52), `steps_threshold=6000`, `subscription_days=7` (0..365) | `{"generated_at": "...", "items": [{"kind", "severity": "info\|warning", "title", "detail", "data": {...}}]}` |
+
+Сигналы: `spending_above_usual` (расходы текущей недели выше медианы за `weeks` недель
+более чем на 30% и ≥ 1000 ₽; `data`: `current`, `median`, `mean`, `weeks`),
+`low_activity` (шаги за сегодня ниже `steps_threshold`; из здоровья или трекера),
+`subscription_renewal` (подписки со списанием в ближайшие `subscription_days` дней),
+`weekly_summary` (только по воскресеньям: расходы, шаги, задачи за неделю).
+Если данных нет — сигнал не выдаётся; пустой список — честное «сигналов нет».
+
+## Трекер и погода
+
+| Метод | Путь | Запрос | Ответ |
+| --- | --- | --- | --- |
+| POST | `/tracker/metrics` | `{"device", "kind": "steps\|sleep\|weight\|pulse\|calories", "value", "unit", "at", "source"}` | сохранённая запись `{"id", "device", "kind", "value", "unit", "at", "source", "created_at"}` |
+| GET | `/tracker/metrics` | `kind`, `from`, `to`, `limit=100` (1..1000) | `{"items": [...], "total": N}` (свежие первыми) |
+| GET | `/tracker/latest` | — | `{"items": [последняя запись по каждому виду], "latest": {"steps": 8421, ...}}` |
+| POST | `/weather/report` | `{"temp_c", "feels_like_c", "condition", "wind_ms", "at"}` | сохранённый отчёт |
+| GET | `/weather/latest` | — | последний отчёт с `"available": true` либо `{"available": false}` |
+
+Трекер — только интерфейс приёма показателей для будущего носимого устройства:
+само железо не делается. Погоду сервер не опрашивает: отчёты присылает клиент/интеграция.
+
+## Веб-клиент
+
+Статические файлы — `server/web/` (HTML + JS + CSS без фреймворков и внешних CDN).
+
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| GET | `/web/login` | страница входа (без авторизации) |
+| POST | `/web/login` | `token` (форма `application/x-www-form-urlencoded` или JSON `{"token"}`) → сессионная cookie `jarvis_session` (HttpOnly, SameSite=Lax); успех — `303` на `/web/`, неверный токен — `401` |
+| GET | `/web/` | страница «Сводка» (день/неделя) |
+| GET | `/web/finance`, `/web/health`, `/web/tasks` | страницы финансов, здоровья, задач |
+| POST/GET | `/web/logout` | выход, сброс cookie → `/web/login` |
+| GET | `/web/assets/{app.css,app.js}` | статика (без авторизации) |
+
+Без сессии страницы `/web/*` отвечают `302` на `/web/login`. JSON для страниц
+(принимают Bearer-токен или сессионную cookie):
+
+| Метод | Путь | Ответ |
+| --- | --- | --- |
+| GET | `/api/v1/web/summary?period=day|week&date=` | `{"period", "kind", "date", "generated_at", "sections", "text"}` (day — вечерняя сводка на дату, week — недельная) |
+| GET | `/api/v1/web/finance?period=week|month|today|yesterday&date=` | `{"period", "date", "summary", "total", "count", "by_category", "subscriptions": [...]}` |
+| GET | `/api/v1/web/health?date=` | `{...как /health/summary, "tracker": [последние значения трекера]}` |
+| GET | `/api/v1/web/tasks` | `{"items": [серверные задачи], "sync_items": [синхронизированные task/reminder/alarm], "total": N}` |
 
 ## Порт и запуск
 

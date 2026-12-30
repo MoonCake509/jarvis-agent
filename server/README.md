@@ -64,6 +64,11 @@ python3.12 -m venv .venv
 | Почта | `GET /mail/messages`, `GET /mail/messages/{id}`, `GET /mail/unread-count`, `GET /mail/summary`, `GET /mail/messages/{id}/attachments/{name}`, `POST /mail/send`, `POST /mail/messages/{id}/reply` |
 | Документы | `GET/POST /documents`, `GET /documents/{id}`, `GET /documents/{id}/download`, `POST /documents/{id}/send-telegram` (всегда 503 `telegram_not_connected`) |
 | Здоровье | `POST /health/import`, `GET /health/summary`, `GET /health/steps`, `/sleep`, `/weight`, `/pulse`, `/calories`, `GET/POST /health/entries`, `GET/POST /health/appointments`, `GET/POST /health/meals`, `GET /health/food-estimate` |
+| Сводки | `GET /digest/morning`, `GET /digest/evening`, `GET /digest/week` |
+| Аномалии | `GET /anomalies` |
+| Трекер и погода | `POST/GET /tracker/metrics`, `GET /tracker/latest`, `POST /weather/report`, `GET /weather/latest` |
+| Синхронизация v2 | `POST /sync/push`, `GET /sync/pull`, `GET /sync/conflicts`, `GET /sync/status` |
+| Веб-клиент | `GET /web/login`, `POST /web/login`, `POST /web/logout`, `GET /web/*`, `GET /api/v1/web/summary`, `/api/v1/web/finance`, `/api/v1/web/health`, `/api/v1/web/tasks` |
 | Путешествия | `GET/POST /travel/flights`, `GET /travel/flights/{id}`, `POST /travel/packing` |
 | Задачи | `GET/POST /tasks`, `DELETE /tasks/{id}`, `POST /tasks/{id}/run`, `GET /tasks/due` |
 | Резервные копии | `POST /backup/export`, `GET /backup/export/{id}`, `POST /backup/import`, `GET /backup/verify/{id}` |
@@ -156,7 +161,63 @@ cd server
 5. Резервные копии: `/var/lib/jarvis/backups/` и файл `jarvis.db` копировать
    штатными средствами (или через `/backup/export`).
 
+## Синхронизация v2
+
+Двусторонняя local-first синхронизация с курсором и версией: `POST /sync/push`
+(пакет изменений с `base_version`), `GET /sync/pull?cursor=&limit=&types=` (изменения
+с `seq > cursor` по возрастанию `seq`), `GET /sync/conflicts` (журнал конфликтов),
+расширенный `GET /sync/status` (`cursor`, `entities`, `conflicts`, `last_push`, `last_pull`).
+Разрешённые типы: `note`, `journal`, `reminder`, `alarm`, `task`, `list`, `setting`, `event`.
+Конфликты — last-write-wins: победа по `updated_at`, при равном времени побеждает клиент
+с записью `same_time_client_wins`, устаревшее входящее изменение отклоняется (`stale`,
+`kept_server`), несовпавший `base_version` при победе клиента — `lww_over_base_version`.
+Удаление — tombstone (`deleted: true`, `payload: null`), участвует в pull.
+Старый протокол `/sync/notes` сохранён. Контракт — в [docs/SERVER-API.md](../docs/SERVER-API.md).
+
+## Сводки и сигналы
+
+`GET /digest/morning|evening|week?date=YYYY-MM-DD` собирает реальные данные:
+погоду (последний присланный отчёт или честное «погода не обновлялась»), календарь
+(синхронизированные `event`), задачи (синхронизированные `task`/`reminder`/`alarm` и
+серверные фоновые задачи), финансы (сводка за вчера/сегодня/неделю и ближайшие списания
+по подпискам) и здоровье (сервис здоровья + показатели трекера). Задачи планировщика
+`morning_digest`/`evening_digest` при запуске возвращают эту же сводку через общий билдер
+(`jarvis_server/digest.py`), `report` — финансовый отчёт (для `cron M H * * DOW` — за неделю).
+
+`GET /anomalies?now=&weeks=&steps_threshold=&subscription_days=` — сигналы
+`spending_above_usual`, `low_activity`, `subscription_renewal`, `weekly_summary`
+(по воскресеньям). Если данных нет — сигнал не выдаётся.
+
+## Трекер и погода
+
+`POST /tracker/metrics` принимает показатели (`steps`, `sleep`, `weight`, `pulse`,
+`calories`) от будущего носимого устройства; `GET /tracker/metrics` — история с
+фильтрами, `GET /tracker/latest` — последние значения по каждому виду. Это только
+интерфейс приёма: само железо (браслет/часы) не делается, данные присылает клиент.
+`POST /weather/report` — приём отчёта о погоде, `GET /weather/latest` — последний отчёт
+или `{"available": false}`; внешние источники погоды сервер не опрашивает.
+
+## Веб-клиент
+
+Тонкий клиент для десктопа и браузера: статические файлы в `server/web/` (HTML + JS + CSS,
+без фреймворков и внешних CDN), маршруты под `/web`. Страницы: вход (`/web/login`),
+сводка день/неделя (`/web/`), финансы (`/web/finance`), здоровье (`/web/health`),
+задачи (`/web/tasks`). Вход — `POST /web/login` с токеном сервера, после него ставится
+сессионная cookie `jarvis_session` (HttpOnly, SameSite=Lax). Без сессии страницы
+редиректят на `/web/login`, а JSON-эндпоинты `/api/v1/web/*` отдают `401`.
+JSON для страниц: `/api/v1/web/summary?period=day|week`, `/api/v1/web/finance`,
+`/api/v1/web/health`, `/api/v1/web/tasks` — принимают и Bearer-токен, и cookie.
+
+Запуск прежний: `python -m jarvis_server` из каталога `server/`, затем открыть
+`http://127.0.0.1:8150/web/` (будет редирект на `/web/login`). Сессии хранятся в памяти
+процесса (7 дней) и сбрасываются при перезапуске сервера — достаточно войти заново.
+
+
 ## Ограничения честности
+
+- Трекер — только интерфейс приёма показателей; носимого устройства нет, данные не выдумываются.
+- Погода — только присланные отчёты; без них сводка честно пишет «погода не обновлялась».
+- Сводки и сигналы строятся только по реально имеющимся данным; пустые разделы так и называются.
 
 - Почта без настроенного IMAP/SMTP — 503 `not_configured`, данные не выдумываются.
 - Telegram не подключён (ADR-036): `POST /documents/{id}/send-telegram` всегда 503

@@ -2,7 +2,8 @@
 
 Поддерживаются форматы:
   * «daily HH:MM» — каждый день в указанное время;
-  * «cron M H * * *» — минуты и часы (без секунд), остальные поля — «*»;
+  * «cron M H * * *» — каждый день (минуты и часы, остальные поля — «*»);
+  * «cron M H * * DOW» — раз в неделю в указанный день (DOW 0–7, 0 и 7 — воскресенье, 1 — понедельник);
   * «at <ISO>» — один запуск в указанный момент; после него следующего нет.
 Время — локальное, наивное.
 """
@@ -23,6 +24,7 @@ class Schedule:
     hour: int = 0
     minute: int = 0
     at: datetime | None = None
+    weekday: int | None = None  # день недели для cron: 0 — понедельник … 6 — воскресенье
 
 
 def _check_time(hour: int, minute: int) -> None:
@@ -30,9 +32,21 @@ def _check_time(hour: int, minute: int) -> None:
         raise ValueError("время вне диапазона: часы 00–23, минуты 00–59")
 
 
+def _parse_cron_dow(token: str) -> int | None:
+    """День недели cron: «*» — каждый день, 0–7 (0 и 7 — воскресенье). Результат — python weekday."""
+    if token == "*":
+        return None
+    if not _NUM.match(token):
+        raise ValueError("некорректное расписание cron: день недели — «*» или число 0–7")
+    n = int(token)
+    if not (0 <= n <= 7):
+        raise ValueError("некорректное расписание cron: день недели вне диапазона 0–7 (0 и 7 — воскресенье)")
+    return 6 if n in (0, 7) else n - 1
+
+
 def parse_schedule(spec: str) -> Schedule:
     if not isinstance(spec, str) or not spec.strip():
-        raise ValueError("расписание не задано: ожидается «daily HH:MM», «cron M H * * *» или «at <ISO>»")
+        raise ValueError("расписание не задано: ожидается «daily HH:MM», «cron M H * * *», «cron M H * * DOW» или «at <ISO>»")
     s = spec.strip()
     low = s.lower()
     if low == "daily" or low.startswith("daily "):
@@ -46,12 +60,14 @@ def parse_schedule(spec: str) -> Schedule:
     if low == "cron" or low.startswith("cron "):
         rest = s[4:].strip()
         parts = rest.split()
-        ok_tail = len(parts) == 5 and parts[2:] == ["*", "*", "*"]
-        if not ok_tail or not _NUM.match(parts[0]) or not _NUM.match(parts[1]):
-            raise ValueError("некорректное расписание cron: поддерживается только «cron M H * * *» (минуты и часы)")
+        if len(parts) != 5 or parts[2] != "*" or parts[3] != "*" or not _NUM.match(parts[0]) or not _NUM.match(parts[1]):
+            raise ValueError(
+                "некорректное расписание cron: поддерживается «cron M H * * *» или «cron M H * * DOW» (минуты, часы и день недели 0–7)"
+            )
         mi, h = int(parts[0]), int(parts[1])
         _check_time(h, mi)
-        return Schedule("cron", hour=h, minute=mi)
+        dow = _parse_cron_dow(parts[4])
+        return Schedule("cron", hour=h, minute=mi, weekday=dow)
     if low == "at" or low.startswith("at "):
         rest = s[2:].strip()
         if not rest:
@@ -61,7 +77,7 @@ def parse_schedule(spec: str) -> Schedule:
         except ValueError as exc:
             raise ValueError(f"некорректное расписание at: {exc}")
         return Schedule("at", at=dt)
-    raise ValueError("неизвестный формат расписания: ожидается «daily HH:MM», «cron M H * * *» или «at <ISO>»")
+    raise ValueError("неизвестный формат расписания: ожидается «daily HH:MM», «cron M H * * *», «cron M H * * DOW» или «at <ISO>»")
 
 
 def next_run(spec, after: datetime) -> datetime | None:
@@ -72,8 +88,14 @@ def next_run(spec, after: datetime) -> datetime | None:
             return sch.at
         return None
     cand = after.replace(hour=sch.hour, minute=sch.minute, second=0, microsecond=0)
+    if sch.weekday is None:
+        if cand <= after:
+            cand = cand + timedelta(days=1)
+        return cand
+    days_ahead = (sch.weekday - cand.weekday()) % 7
+    cand = cand + timedelta(days=days_ahead)
     if cand <= after:
-        cand = cand + timedelta(days=1)
+        cand = cand + timedelta(days=7)
     return cand
 
 
