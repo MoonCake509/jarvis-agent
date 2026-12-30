@@ -398,6 +398,25 @@ class NluSystemTest {
         assertEquals("reminder.cancel", command("Отмени все напоминания").toolId)
     }
 
+    // --- фразы других этапов: не выдумываем действие ---
+
+    @Test
+    fun batteryRuleIgnoresStationsAndAppUsage() {
+        assertTrue(nlu.parse("Найди зарядную станцию") is ParseResult.NotUnderstood)
+        assertTrue(nlu.parse("Покажи, какие приложения тратят батарею") is ParseResult.NotUnderstood)
+        assertEquals("battery.status", command("Сколько заряда осталось").toolId)
+        assertEquals("battery.status", command("Какой заряд").toolId)
+        assertEquals("battery.status", command("Заряд батареи").toolId)
+    }
+
+    @Test
+    fun appOpenIgnoresTargetWithDuration() {
+        assertTrue(nlu.parse("Запусти тренировку языка на 10 минут") is ParseResult.NotUnderstood)
+        assertTrue(nlu.parse("Запусти тренировку языка на десять минут") is ParseResult.NotUnderstood)
+        assertEquals("app.open", command("Открой приложение Телеграм").toolId)
+        assertEquals("timer.create", command("Запусти таймер на 15 минут").toolId)
+    }
+
     // --- регрессия ---
 
     @Test

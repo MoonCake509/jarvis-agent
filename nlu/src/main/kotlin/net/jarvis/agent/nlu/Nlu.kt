@@ -69,6 +69,15 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
 
     private val rotation = Regex("^(включи|выключи)\\s+автоповорот.*$")
 
+    /**
+     * Слова заряда: «заряд» и «батарея» в падежах. «Зарядная станция», «зарядка»
+     * и «зарядник» сюда не попадают: это другие команды, отвечать на них зарядом нельзя.
+     */
+    private val batteryWord = Regex(
+        "(?<![а-я])(заряд|заряда|заряду|зарядом|батарея|батареи|батарее|батарею|батарей|батареей|" +
+            "аккумулятор|аккумулятора|аккумуляторе)(?![а-я])",
+    )
+
     fun parse(rawText: String, asrConfidence: Double = 1.0): ParseResult {
         val raw = rawText.trim()
         if (raw.isEmpty()) return ParseResult.NotUnderstood(raw, 0.0)
@@ -366,8 +375,12 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         return c.command("rotation.set", mapOf("on" to Slot.Flag(on)))
     }
 
+    /**
+     * Заряд устройства. Фразы про расход батареи приложениями («какие приложения тратят батарею»)
+     * и про зарядные станции сюда не попадают: агент говорит «не понял», а не выдумывает ответ.
+     */
     private fun matchBattery(c: Ctx): ParseResult? =
-        if (c.text.contains("заряд") || c.text.contains("батаре")) {
+        if (batteryWord.containsMatchIn(c.text) && !c.text.contains("приложени")) {
             c.command("battery.status", emptyMap())
         } else {
             null

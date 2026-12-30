@@ -55,6 +55,14 @@ internal object SystemCommands {
         "будильник", "журнал", "задач", "заметк", "список", "списк", "таймер", "напоминан", "контакт",
     )
 
+    /**
+     * Длительность в имени приложения: «тренировка языка на 10 минут» — не приложение,
+     * а команда, которой агент не умеет. Открывать «тренировку языка» нельзя.
+     */
+    private val durationInTarget = Regex(
+        "\\sна\\s+\\d+\\s*(?:минут|минуты|минуту|час|часа|часов|секунд|секунды|день|дня|дней)(?![а-я])",
+    )
+
     private val contactShow = Regex("^(?:покажи|найди|поищи)\\s+контакт(?:ы|ов|а)?(?:\\s+с\\s+именем)?\\s+(.+)$")
     private val contactAdd = Regex("^(?:добавь|создай|запиши|сохрани)\\s+контакт\\s+(.+)$")
     private val contactDelete = Regex("^(?:удали|убери|сотри)\\s+контакт(?:\\s+(.+))?$")
@@ -354,6 +362,7 @@ internal object SystemCommands {
         val tail = match.groupValues[1].trim()
         if (tail.isEmpty()) return c.clarify("Какое приложение открыть?", "приложение")
         if (blockedAppTargets.any { tail.startsWith(it) }) return null
+        if (durationInTarget.containsMatchIn(Numbers.wordsToDigits(tail))) return null
         val target = when (tail) {
             "камеру", "камера" -> "camera"
             "калькулятор", "калькулятора" -> "calculator"
