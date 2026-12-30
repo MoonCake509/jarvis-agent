@@ -28,8 +28,9 @@ import androidx.compose.ui.unit.dp
 import net.jarvis.agent.settings.SettingsUiState
 
 /**
- * Экран настроек: голос и громкость синтеза, режим подтверждений, папка экспорта
- * и разделы команд из реестра. Всё меняется сразу и запоминается.
+ * Экран настроек: голос и громкость синтеза, режим подтверждений, шлюз LLM,
+ * сервер Jarvis, файл выписки, папка экспорта и разделы команд из реестра.
+ * Всё меняется сразу и запоминается.
  */
 @Composable
 fun SettingsScreen(
@@ -41,10 +42,14 @@ fun SettingsScreen(
     onPickExportFolder: () -> Unit,
     onExportNow: () -> Unit,
     onSaveLlm: (String, String, String) -> Unit,
+    onSaveServer: (String, String) -> Unit,
+    onPickStatement: () -> Unit,
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
     var llmModel by remember { mutableStateOf(state.llmModel) }
     var llmToken by remember { mutableStateOf("") }
+    var serverBaseUrl by remember { mutableStateOf(state.serverBaseUrl) }
+    var serverToken by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -150,6 +155,62 @@ fun SettingsScreen(
                         "Шлюз не настроен: без адреса, модели и токена модель недоступна."
                     },
                 )
+            }
+
+            item { SectionTitle("Сервер Jarvis") }
+            item {
+                OutlinedTextField(
+                    value = serverBaseUrl,
+                    onValueChange = { serverBaseUrl = it },
+                    label = { Text("Адрес сервера") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = serverToken,
+                    onValueChange = { serverToken = it },
+                    label = { Text("Токен сервера: хранится в Keystore") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(
+                        text = "Сохранить сервер",
+                        onClick = {
+                            onSaveServer(serverBaseUrl, serverToken)
+                            serverToken = ""
+                        },
+                    )
+                }
+            }
+            item {
+                Hint(
+                    if (state.serverConfigured) {
+                        "Сервер настроен: финансы, здоровье, почта и документы работают."
+                    } else {
+                        "Сервер не настроен: без адреса и токена команды данных не работают."
+                    },
+                )
+            }
+
+            item { SectionTitle("Выписка банка") }
+            item {
+                Hint(
+                    if (state.statementUri == null) {
+                        "Файл не выбран: без него импорт выписки не сработает."
+                    } else {
+                        "Файл выбран."
+                    },
+                )
+            }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(text = "Выбрать файл выписки", onClick = onPickStatement)
+                }
             }
 
             item { SectionTitle("Экспорт данных") }

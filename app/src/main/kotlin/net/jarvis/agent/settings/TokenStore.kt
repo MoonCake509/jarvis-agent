@@ -36,12 +36,21 @@ class InMemoryTokenStore(private var current: String? = null) : TokenStore {
     }
 }
 
-class KeystoreTokenStore(context: Context) : TokenStore {
+/**
+ * Хранилище токена в Keystore. Имя настроек, ключ и alias передаются, чтобы
+ * у шлюза LLM и сервера Jarvis были разные ключи шифрования.
+ */
+class KeystoreTokenStore(
+    context: Context,
+    private val name: String = NAME,
+    private val keyToken: String = KEY_TOKEN,
+    private val alias: String = ALIAS,
+) : TokenStore {
 
-    private val prefs = context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
     override fun token(): String? {
-        val blob = prefs.getString(KEY_TOKEN, null) ?: return null
+        val blob = prefs.getString(keyToken, null) ?: return null
         val parts = blob.split(':')
         if (parts.size != 2) return null
         return try {
@@ -58,21 +67,21 @@ class KeystoreTokenStore(context: Context) : TokenStore {
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val body = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         val blob = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(body, Base64.NO_WRAP)
-        prefs.edit().putString(KEY_TOKEN, blob).apply()
+        prefs.edit().putString(keyToken, blob).apply()
     }
 
     override fun clear() {
-        prefs.edit().remove(KEY_TOKEN).apply()
+        prefs.edit().remove(keyToken).apply()
     }
 
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry
+        val existing = store.getEntry(alias, null) as? KeyStore.SecretKeyEntry
         if (existing != null) return existing.secretKey
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(
-                ALIAS,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -93,3 +102,7 @@ class KeystoreTokenStore(context: Context) : TokenStore {
         const val KEY_BITS = 256
     }
 }
+
+/** Токен сервера Jarvis: отдельный ключ Keystore, чтобы токены не путались. */
+fun serverTokenStore(context: Context): TokenStore =
+    KeystoreTokenStore(context, "jarvis-secrets", "server_token", "jarvis-server-token")

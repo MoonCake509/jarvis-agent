@@ -12,8 +12,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-block4"
+        versionCode = 5
+        versionName = "0.5.0-block5"
     }
 
     buildTypes {
@@ -52,6 +52,8 @@ dependencies {
     implementation(project(":tools-a11y"))
     implementation(project(":telegram"))
     implementation(project(":llm"))
+    implementation(project(":server-api"))
+    implementation(project(":tools-server"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)

@@ -16,13 +16,18 @@ data class SettingsUiState(
     val llmTokenSaved: Boolean = false,
     val llmConfigured: Boolean = false,
     val telegramApiId: String = "",
+    val serverBaseUrl: String = "",
+    val serverTokenSaved: Boolean = false,
+    val serverConfigured: Boolean = false,
+    val statementUri: String? = null,
     val tools: List<String> = emptyList(),
     val toolCount: Int = 0,
 )
 
 /**
  * Настройки приложения: голос и громкость синтеза, строгий режим подтверждений,
- * папка экспорта. Всё, что меняется на лету, применяется сразу и запоминается.
+ * папка экспорта, шлюз LLM, сервер Jarvis и файл выписки. Всё, что меняется
+ * на лету, применяется сразу и запоминается.
  */
 class SettingsController(
     private val store: SettingsStore,
@@ -30,6 +35,7 @@ class SettingsController(
     private val gateConfig: GateConfig,
     private val registry: ToolRegistry,
     private val tokens: TokenStore? = null,
+    private val serverTokens: TokenStore? = null,
 ) {
 
     fun state(): SettingsUiState {
@@ -43,6 +49,8 @@ class SettingsController(
         val provider = saved.llmProviders.firstOrNull { it.name == saved.llmProvider }
             ?: saved.llmProviders.firstOrNull()
         val tokenSaved = tokens?.token()?.isNotBlank() == true
+        val serverTokenSaved = serverTokens?.token()?.isNotBlank() == true
+        val serverBaseUrl = saved.serverBaseUrl.orEmpty()
         return SettingsUiState(
             voices = voice.voices(),
             selectedVoice = voice.selectedVoice() ?: saved.voice,
@@ -55,6 +63,10 @@ class SettingsController(
             llmConfigured = provider != null && provider.baseUrl.isNotBlank() &&
                 provider.model.isNotBlank() && tokenSaved,
             telegramApiId = saved.telegramApiId.orEmpty(),
+            serverBaseUrl = serverBaseUrl,
+            serverTokenSaved = serverTokenSaved,
+            serverConfigured = serverBaseUrl.isNotBlank() && serverTokenSaved,
+            statementUri = saved.statementUri,
             tools = tools,
             toolCount = announced.size,
         )
@@ -103,6 +115,25 @@ class SettingsController(
     /** Ключи Telegram: api_id и api_hash лежат в настройках, не в коде. */
     fun saveTelegramKeys(apiId: String, apiHash: String) {
         store.save(store.load().copy(telegramApiId = apiId.trim(), telegramApiHash = apiHash.trim()))
+    }
+
+    /**
+     * Адрес сервера Jarvis — в настройках, токен — в Keystore под своим ключом.
+     * Пустой токен сохранённый не трогает.
+     */
+    fun saveServer(baseUrl: String, token: String) {
+        store.save(store.load().copy(serverBaseUrl = baseUrl.trim()))
+        if (token.isNotBlank()) serverTokens?.save(token.trim())
+    }
+
+    fun clearServerToken() {
+        serverTokens?.clear()
+    }
+
+    fun statementUri(): String? = store.load().statementUri
+
+    fun setStatementUri(uri: String) {
+        store.save(store.load().copy(statementUri = uri))
     }
 
     private companion object {

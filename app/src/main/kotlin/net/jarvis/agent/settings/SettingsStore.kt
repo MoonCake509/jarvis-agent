@@ -5,7 +5,8 @@ data class LlmProviderEntry(val name: String, val baseUrl: String, val model: St
 
 /**
  * Настройки приложения: голос и громкость синтеза, режим подтверждений, папка экспорта,
- * шлюз LLM (адрес и модель) и ключи Telegram. Токен шлюза лежит отдельно, в Keystore.
+ * шлюз LLM (адрес и модель), ключи Telegram, адрес сервера Jarvis и файл выписки.
+ * Токены шлюза и сервера лежат отдельно, в Keystore.
  */
 data class AppSettings(
     val voice: String? = null,
@@ -17,6 +18,10 @@ data class AppSettings(
     val llmTimeoutMillis: Long = DEFAULT_LLM_TIMEOUT_MILLIS,
     val telegramApiId: String? = null,
     val telegramApiHash: String? = null,
+    /** Адрес сервера Jarvis, например http://192.168.1.10:8150. */
+    val serverBaseUrl: String? = null,
+    /** Файл выписки банка, который владелец выбрал в настройках. */
+    val statementUri: String? = null,
 ) {
     companion object {
         const val DEFAULT_VOLUME = 80

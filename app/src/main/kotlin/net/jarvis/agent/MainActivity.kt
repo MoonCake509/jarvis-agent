@@ -23,11 +23,16 @@ import androidx.compose.runtime.setValue
 import net.jarvis.agent.assistant.AssistantController
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.tools.a11y.android.ProjectionHub
+import net.jarvis.agent.tools.server.ScreenOpener
 import net.jarvis.agent.tools.system.android.ShizukuAccess
 import net.jarvis.agent.ui.ConfirmationPanel
 import net.jarvis.agent.ui.JournalScreen
 import net.jarvis.agent.ui.MainScreen
 import net.jarvis.agent.ui.SettingsScreen
+import net.jarvis.agent.ui.analytics.AnalyticsLoader
+import net.jarvis.agent.ui.analytics.FinanceScreen
+import net.jarvis.agent.ui.analytics.HealthScreen
+import net.jarvis.agent.ui.analytics.MailScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -61,6 +66,19 @@ class MainActivity : ComponentActivity() {
                 settingsVersion += 1
             }
 
+            val statementPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument(),
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (e: Exception) {
+                    // доступ не сохранится — файл придётся выбрать заново
+                }
+                container.settingsController.setStatementUri(uri.toString())
+                settingsVersion += 1
+            }
+
             val projection = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult(),
             ) { result ->
@@ -91,13 +109,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val openScreen by container.screens.screen.collectAsState()
+
             JarvisRoot(
                 controller = container.controller,
                 settings = container.settingsController,
                 settingsVersion = settingsVersion,
+                analytics = container.analytics,
+                openScreen = openScreen,
+                onCloseScreen = container.screens::close,
                 onOpenAccessibility = { openAccessibilitySettings() },
                 onRequestShizuku = { ShizukuAccess.request() },
                 onPickExportFolder = { folderPicker.launch(null) },
+                onPickStatement = { statementPicker.launch(STATEMENT_MIME_TYPES) },
             )
         }
     }
@@ -107,6 +131,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        val STATEMENT_MIME_TYPES: Array<String> = arrayOf(
+            "text/csv",
+            "text/comma-separated-values",
+            "text/plain",
+            "application/octet-stream",
+            "*/*",
+        )
+
         val RUNTIME_PERMISSIONS: Array<String> = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             add(Manifest.permission.POST_NOTIFICATIONS)
@@ -133,15 +165,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Четыре экрана: подтверждение, журнал, настройки и главный экран «Ореол». */
+/** Экраны: подтверждение, аналитика, журнал, настройки и главный экран «Ореол». */
 @Composable
 fun JarvisRoot(
     controller: AssistantController,
     settings: SettingsController,
     settingsVersion: Int,
+    analytics: AnalyticsLoader,
+    openScreen: String?,
+    onCloseScreen: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onRequestShizuku: () -> Unit,
     onPickExportFolder: () -> Unit,
+    onPickStatement: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
@@ -161,6 +197,9 @@ fun JarvisRoot(
             onPressStart = controller::startListening,
             onPressEnd = controller::stopListening,
         )
+        openScreen == ScreenOpener.FINANCE -> FinanceScreen(loader = analytics, onBack = onCloseScreen)
+        openScreen == ScreenOpener.HEALTH -> HealthScreen(loader = analytics, onBack = onCloseScreen)
+        openScreen == ScreenOpener.MAIL -> MailScreen(loader = analytics, onBack = onCloseScreen)
         journalOpen -> JournalScreen(
             entries = state.journal,
             onBack = { journalOpen = false },
@@ -189,6 +228,11 @@ fun JarvisRoot(
                 settings.saveLlm(baseUrl, model, token)
                 settingsState = settings.state()
             },
+            onSaveServer = { baseUrl, token ->
+                settings.saveServer(baseUrl, token)
+                settingsState = settings.state()
+            },
+            onPickStatement = onPickStatement,
         )
         else -> MainScreen(
             state = state,

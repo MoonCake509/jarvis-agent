@@ -2,7 +2,7 @@ package net.jarvis.agent.settings
 
 import android.content.Context
 
-/** Настройки в SharedPreferences: переживают перезапуск приложения. Токен шлюза здесь не хранится. */
+/** Настройки в SharedPreferences: переживают перезапуск приложения. Токены здесь не хранятся. */
 class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
 
     private val prefs = context.applicationContext
@@ -18,6 +18,8 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         llmTimeoutMillis = prefs.getLong(KEY_LLM_TIMEOUT, AppSettings.DEFAULT_LLM_TIMEOUT_MILLIS),
         telegramApiId = prefs.getString(KEY_TG_API_ID, null),
         telegramApiHash = prefs.getString(KEY_TG_API_HASH, null),
+        serverBaseUrl = prefs.getString(KEY_SERVER_BASE_URL, null),
+        statementUri = prefs.getString(KEY_STATEMENT_URI, null),
     )
 
     override fun save(settings: AppSettings) {
@@ -31,6 +33,8 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
             .putLong(KEY_LLM_TIMEOUT, settings.llmTimeoutMillis)
             .putString(KEY_TG_API_ID, settings.telegramApiId)
             .putString(KEY_TG_API_HASH, settings.telegramApiHash)
+            .putString(KEY_SERVER_BASE_URL, settings.serverBaseUrl)
+            .putString(KEY_STATEMENT_URI, settings.statementUri)
             .apply()
     }
 
@@ -60,5 +64,7 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         const val KEY_LLM_TIMEOUT = "llm_timeout"
         const val KEY_TG_API_ID = "telegram_api_id"
         const val KEY_TG_API_HASH = "telegram_api_hash"
+        const val KEY_SERVER_BASE_URL = "server_base_url"
+        const val KEY_STATEMENT_URI = "statement_uri"
     }
 }

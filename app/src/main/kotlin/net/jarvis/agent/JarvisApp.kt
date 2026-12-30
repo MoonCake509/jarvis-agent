@@ -9,10 +9,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import net.jarvis.agent.assistant.AssistantController
+import net.jarvis.agent.bridge.AppAttachmentSink
+import net.jarvis.agent.bridge.AppNoteSource
+import net.jarvis.agent.bridge.AppReminderPort
+import net.jarvis.agent.bridge.AppServerSettings
 import net.jarvis.agent.bridge.IntentFactory
 import net.jarvis.agent.bridge.LastEntryJournal
 import net.jarvis.agent.bridge.NotificationUnreadSource
 import net.jarvis.agent.bridge.NluNameNormalizer
+import net.jarvis.agent.bridge.SafStatementSource
+import net.jarvis.agent.bridge.ScreenHub
 import net.jarvis.agent.bridge.SummaryProvider
 import net.jarvis.agent.core.DeviceState
 import net.jarvis.agent.core.GateConfig
@@ -23,15 +29,28 @@ import net.jarvis.agent.core.tools.DecisionSnapshot
 import net.jarvis.agent.di.CancelHub
 import net.jarvis.agent.di.InsightHub
 import net.jarvis.agent.di.Stage1bPorts
+import net.jarvis.agent.di.Stage2Ports
+import net.jarvis.agent.di.Stage3Ports
+import net.jarvis.agent.di.Stage4Ports
 import net.jarvis.agent.di.VoiceHub
 import net.jarvis.agent.di.buildAgent
 import net.jarvis.agent.di.buildRegistry
+import net.jarvis.agent.di.registerStage2
+import net.jarvis.agent.di.registerStage3
+import net.jarvis.agent.di.registerStage4
 import net.jarvis.agent.export.SafExportSink
 import net.jarvis.agent.log.LogcatSink
 import net.jarvis.agent.nlu.Nlu
+import net.jarvis.agent.server.HttpJarvisServerClient
+import net.jarvis.agent.server.JarvisServerClient
+import net.jarvis.agent.server.ServerSettings
+import net.jarvis.agent.settings.AppLlmSettings
+import net.jarvis.agent.settings.KeystoreTokenStore
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.settings.SettingsStore
 import net.jarvis.agent.settings.SharedPreferencesSettingsStore
+import net.jarvis.agent.settings.TokenStore
+import net.jarvis.agent.settings.serverTokenStore
 import net.jarvis.agent.tools.a11y.SkillControl
 import net.jarvis.agent.tools.a11y.android.A11yScreenApps
 import net.jarvis.agent.tools.a11y.android.A11yScreenLocker
@@ -79,22 +98,16 @@ import net.jarvis.agent.tools.system.android.ShizukuWifiController
 import net.jarvis.agent.bridge.AppAgentMemory
 import net.jarvis.agent.bridge.FallbackRouter
 import net.jarvis.agent.bridge.LlmTextTranslator
-import net.jarvis.agent.di.Stage2Ports
-import net.jarvis.agent.di.Stage3Ports
-import net.jarvis.agent.di.registerStage2
-import net.jarvis.agent.di.registerStage3
 import net.jarvis.agent.llm.HttpLlmClient
 import net.jarvis.agent.llm.LlmLog
 import net.jarvis.agent.llm.LlmLogSink
 import net.jarvis.agent.llm.LlmRouter
 import net.jarvis.agent.llm.LlmSettings
-import net.jarvis.agent.settings.AppLlmSettings
-import net.jarvis.agent.settings.KeystoreTokenStore
-import net.jarvis.agent.settings.TokenStore
 import net.jarvis.agent.telegram.NotConnectedTelegramClient
 import net.jarvis.agent.tools.system.android.AndroidConnectedDevices
 import net.jarvis.agent.tools.system.android.AndroidSms
 import net.jarvis.agent.tools.system.android.OverpassPlaces
+import net.jarvis.agent.ui.analytics.AnalyticsLoader
 import net.jarvis.agent.voice.android.AndroidSpeechRecognizer
 import net.jarvis.agent.voice.android.SystemTextToSpeech
 
@@ -138,6 +151,13 @@ class AppContainer(context: Context) {
     val tokens: TokenStore = KeystoreTokenStore(appContext)
     val llmSettings: LlmSettings = AppLlmSettings(settings, tokens)
     private val llmRouter = LlmRouter(HttpLlmClient(llmSettings))
+
+    /** Токен сервера Jarvis лежит в Keystore под отдельным ключом. */
+    val serverTokens: TokenStore = serverTokenStore(appContext)
+    val serverSettings: ServerSettings = AppServerSettings(settings, serverTokens)
+    val serverClient: JarvisServerClient = HttpJarvisServerClient(serverSettings)
+    val screens = ScreenHub()
+    val analytics = AnalyticsLoader(serverClient)
 
     val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
     val exportSink = SafExportSink(appContext, settings)
@@ -223,9 +243,22 @@ class AppContainer(context: Context) {
         ),
     )
 
+    private val stage4Registered = registerStage4(
+        registry = registry,
+        stage4 = Stage4Ports(
+            client = serverClient,
+            reminders = AppReminderPort(store, scheduler, SystemClock),
+            statements = SafStatementSource(appContext) { settings.load().statementUri },
+            notes = AppNoteSource(store, journal),
+            attachments = AppAttachmentSink(appContext),
+            screens = screens,
+            clock = SystemClock,
+        ),
+    )
+
     private val agent = buildAgent(registry, journal, SystemClock, gateConfig)
 
-    val settingsController = SettingsController(settings, tts, gateConfig, registry)
+    val settingsController = SettingsController(settings, tts, gateConfig, registry, tokens, serverTokens)
 
     val controller = AssistantController(
         agent = agent,
