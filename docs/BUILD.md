@@ -190,3 +190,87 @@ Shizuku для Wi-Fi запускается из своего приложени
 ```bat
 R:\Android\sdk\platform-tools\adb.exe logcat -v brief AndroidRuntime:E
 ```
+
+## Блок 2: тесты, APK и установка
+
+Раздел описывает состояние после блока 2 (ядро около 40 команд этапа 1 и экспорт базы). Разделы выше относятся к блокам 0 и 1.
+
+### Тесты
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test
+```
+
+Число тестов после блока 2 (`gradle.bat test`, падений 0):
+
+| Модуль | Прогонов | Наборов |
+| --- | --- | --- |
+| core | 222 | 8 |
+| nlu | 240 | 4 |
+| tools-local | 170 | 3 |
+| tools-system | 250 | 3 |
+| tools-a11y | 146 | 8 |
+| voice | 18 | 1 |
+| app | 168 | 6 |
+| Итого | 1214 | 33 |
+
+Каждый тест выполняется дважды — в debug и release, поэтому 1214 прогонов — это 607 разных тестов в 33 наборах (66 файлов отчётов). Отчёты: `build\reports\tests`, XML — в `build\test-results`.
+
+### APK блока 2
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
+```
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk |
+| Размер | 24 361 026 байт |
+| SHA-256 | 4F1483DE450C614598E47D99CF7BFCBFFA40994A181FCD3A5C9E95F2D7CAAF70 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 2 / 0.2.0-block2 |
+| minSdk / targetSdk | 30 / 35 |
+
+Приложение multi-dex: 17 файлов `classes*.dex`. Новые зависимости в блоке 2 не добавлялись: версии — как в блоке 0 (ADR-002). Проверка артефакта:
+
+```bat
+R:\Android\sdk\build-tools\35.0.0\aapt.exe dump badging R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+powershell -NoProfile -Command "(Get-FileHash 'R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk' -Algorithm SHA256).Hash"
+```
+
+### Установка на телефон
+
+Телефон по USB с включённой отладкой. В блоке 2 устройство не подключалось, `adb devices` пуст, поэтому установка и запуск не проверены.
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe devices
+R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\platform-tools\adb.exe shell am start -n net.jarvis.agent/.MainActivity
+```
+
+Что включается руками (не проверено на устройстве):
+
+```bat
+:: служба доступности — без неё не работают экран, скриншоты, блокировка и приложения
+adb shell settings put secure enabled_accessibility_services net.jarvis.agent/net.jarvis.agent.tools.a11y.android.JarvisAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+
+:: запись системных настроек — яркость и автоповорот
+adb shell appops set net.jarvis.agent WRITE_SETTINGS allow
+```
+
+- Доступ к уведомлениям: «Настройки → Приложения → Специальный доступ → Доступ к уведомлениям» или `adb shell cmd notification allow_listener net.jarvis.agent/net.jarvis.agent.tools.system.android.JarvisNotificationListener` (команда на устройстве не проверялась).
+- Shizuku: запускается из своего приложения; без прав переключатели открывают панель, и агент говорит об этом.
+- Папка экспорта: выбирается на экране настроек приложения (Storage Access Framework).
+- Запись экрана: система показывает свой диалог разрешения при каждом запуске.
+
+Диагностика на устройстве — logcat с префиксом тега `Jarvis.`:
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
+```
+
