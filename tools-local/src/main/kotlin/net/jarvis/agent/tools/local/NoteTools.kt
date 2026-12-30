@@ -11,6 +11,7 @@ import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.InverseAction
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 
@@ -22,6 +23,8 @@ class NoteCreateTool(
 
     override val spec = ToolSpec(
         id = "note.create",
+        title = "записать заметку",
+        category = ToolCategory.NOTES,
         args = ArgsSchema.of(ArgField("text", ArgType.TEXT)),
         level = { _, _ -> 1 },
         offline = true,
@@ -57,6 +60,8 @@ class NoteDeleteTool(private val store: LocalStore) : Tool, Clarifiable {
 
     override val spec = ToolSpec(
         id = "note.delete",
+        title = "удалить заметку",
+        category = ToolCategory.NOTES,
         args = ArgsSchema.of(
             ArgField("id", ArgType.NUMBER, required = false),
             ArgField("selector", ArgType.TEXT, required = false),

@@ -60,6 +60,14 @@ data class ListItemEntity(
     val createdAtMillis: Long,
 )
 
+/** Список, созданный владельцем: пустой список без пунктов тоже существует. */
+@Entity(tableName = "lists")
+data class ListEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val createdAtMillis: Long,
+)
+
 @Entity(tableName = "journal")
 data class JournalEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,

@@ -11,6 +11,7 @@ import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.InverseAction
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 
@@ -23,6 +24,8 @@ class TimerCreateTool(
 
     override val spec = ToolSpec(
         id = "timer.create",
+        title = "поставить таймер",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("durationMillis", ArgType.NUMBER),
             ArgField("label", ArgType.TEXT, required = false),
@@ -71,6 +74,8 @@ class TimerCancelTool(
 
     override val spec = ToolSpec(
         id = "timer.cancel",
+        title = "отменить таймер",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("id", ArgType.NUMBER, required = false),
             ArgField("all", ArgType.FLAG, required = false),

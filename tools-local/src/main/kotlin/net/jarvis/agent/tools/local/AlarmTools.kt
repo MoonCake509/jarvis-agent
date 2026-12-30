@@ -11,6 +11,7 @@ import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.InverseAction
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 import java.time.Instant
@@ -27,6 +28,8 @@ class AlarmCreateTool(
 
     override val spec = ToolSpec(
         id = "alarm.create",
+        title = "поставить будильник",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("hour", ArgType.NUMBER),
             ArgField("minute", ArgType.NUMBER),
@@ -106,6 +109,8 @@ class AlarmListTool(private val store: LocalStore) : Tool {
 
     override val spec = ToolSpec(
         id = "alarm.list",
+        title = "показать будильники",
+        category = ToolCategory.TIME,
         args = ArgsSchema.EMPTY,
         level = { _, _ -> 0 },
         offline = true,
@@ -145,6 +150,8 @@ class AlarmDisableTool(
 
     override val spec = ToolSpec(
         id = "alarm.disable",
+        title = "отключить будильник",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("id", ArgType.NUMBER, required = false),
             ArgField("dayEpochDay", ArgType.NUMBER, required = false),
@@ -234,6 +241,8 @@ class AlarmEnableTool(
 
     override val spec = ToolSpec(
         id = "alarm.enable",
+        title = "включить будильник",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("id", ArgType.NUMBER, required = false),
             ArgField("ids", ArgType.TEXT_LIST, required = false),
@@ -296,6 +305,8 @@ class AlarmRemoveTool(
 
     override val spec = ToolSpec(
         id = "alarm.remove",
+        title = "удалить будильник",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(ArgField("id", ArgType.NUMBER)),
         level = { _, _ -> 3 },
         offline = true,

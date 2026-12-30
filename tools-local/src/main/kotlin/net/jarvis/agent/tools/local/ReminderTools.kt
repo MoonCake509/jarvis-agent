@@ -11,6 +11,7 @@ import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.InverseAction
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 import java.time.Instant
@@ -26,6 +27,8 @@ class ReminderCreateTool(
 
     override val spec = ToolSpec(
         id = "reminder.create",
+        title = "напомнить",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("triggerAtMillis", ArgType.NUMBER),
             ArgField("text", ArgType.TEXT),
@@ -80,6 +83,8 @@ class ReminderCancelTool(
 
     override val spec = ToolSpec(
         id = "reminder.cancel",
+        title = "отменить напоминание",
+        category = ToolCategory.TIME,
         args = ArgsSchema.of(ArgField("id", ArgType.NUMBER, required = false)),
         level = { _, _ -> 1 },
         offline = true,

@@ -58,9 +58,13 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
         return note.copy(id = id)
     }
 
+    override suspend fun updateNote(note: Note): Boolean = dao.updateNote(note.toEntity()) > 0
+
     override suspend fun removeNote(id: Long): Boolean = dao.deleteNote(id) > 0
 
     override suspend fun tasks(): List<TaskItem> = dao.tasks().map { it.toModel() }
+
+    override suspend fun task(id: Long): TaskItem? = dao.task(id)?.toModel()
 
     override suspend fun addTask(task: TaskItem): TaskItem {
         val id = dao.insertTask(task.toEntity())
@@ -69,7 +73,13 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun updateTask(task: TaskItem): Boolean = dao.updateTask(task.toEntity()) > 0
 
+    override suspend fun removeTask(id: Long): Boolean = dao.deleteTask(id) > 0
+
     override suspend fun listItems(listName: String): List<ListItem> = dao.listItems(listName).map { it.toModel() }
+
+    override suspend fun allListItems(): List<ListItem> = dao.allListItems().map { it.toModel() }
+
+    override suspend fun listItem(id: Long): ListItem? = dao.listItem(id)?.toModel()
 
     override suspend fun addListItem(item: ListItem): ListItem {
         val id = dao.insertListItem(item.toEntity())
@@ -78,7 +88,23 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun updateListItem(item: ListItem): Boolean = dao.updateListItem(item.toEntity()) > 0
 
+    override suspend fun removeListItem(id: Long): Boolean = dao.deleteListItem(id) > 0
+
     override suspend fun clearList(listName: String): Int = dao.clearList(listName)
+
+    override suspend fun listNames(): List<String> {
+        val created = dao.lists().map { it.name }
+        val used = dao.allListItems().map { it.listName }
+        return (created + used).distinct().sorted()
+    }
+
+    override suspend fun createList(name: String): Boolean {
+        if (name.isBlank()) return false
+        if (dao.listByName(name) != null) return false
+        if (dao.listItems(name).isNotEmpty()) return false
+        dao.insertList(ListEntity(id = 0L, name = name, createdAtMillis = 0L))
+        return true
+    }
 }
 
 private fun AlarmEntity.toModel() = Alarm(

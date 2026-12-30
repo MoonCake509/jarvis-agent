@@ -59,11 +59,17 @@ interface JarvisDao {
     @Insert
     suspend fun insertNote(entity: NoteEntity): Long
 
+    @Update
+    suspend fun updateNote(entity: NoteEntity): Int
+
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun deleteNote(id: Long): Int
 
     @Query("SELECT * FROM tasks ORDER BY id")
     suspend fun tasks(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun task(id: Long): TaskEntity?
 
     @Insert
     suspend fun insertTask(entity: TaskEntity): Long
@@ -71,8 +77,17 @@ interface JarvisDao {
     @Update
     suspend fun updateTask(entity: TaskEntity): Int
 
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun deleteTask(id: Long): Int
+
     @Query("SELECT * FROM list_items WHERE listName = :listName ORDER BY id")
     suspend fun listItems(listName: String): List<ListItemEntity>
+
+    @Query("SELECT * FROM list_items ORDER BY id")
+    suspend fun allListItems(): List<ListItemEntity>
+
+    @Query("SELECT * FROM list_items WHERE id = :id")
+    suspend fun listItem(id: Long): ListItemEntity?
 
     @Insert
     suspend fun insertListItem(entity: ListItemEntity): Long
@@ -80,8 +95,23 @@ interface JarvisDao {
     @Update
     suspend fun updateListItem(entity: ListItemEntity): Int
 
+    @Query("DELETE FROM list_items WHERE id = :id")
+    suspend fun deleteListItem(id: Long): Int
+
     @Query("DELETE FROM list_items WHERE listName = :listName")
     suspend fun clearList(listName: String): Int
+
+    @Query("SELECT * FROM lists ORDER BY name")
+    suspend fun lists(): List<ListEntity>
+
+    @Query("SELECT * FROM lists WHERE name = :name")
+    suspend fun listByName(name: String): ListEntity?
+
+    @Insert
+    suspend fun insertList(entity: ListEntity): Long
+
+    @Query("DELETE FROM lists WHERE name = :name")
+    suspend fun deleteList(name: String): Int
 
     @Insert
     suspend fun insertJournal(entity: JournalEntity): Long
