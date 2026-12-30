@@ -64,7 +64,7 @@ private fun openChatDriver(contact: String, message: String): ScriptedDriver {
 
 class WhatsAppToolsTest {
 
-    private fun sendArgs() = args("contact" to text("Елена"), "text" to text("Буду в 8"))
+    private fun sendArgs() = args("name" to text("Елена"), "text" to text("Буду в 8"))
 
     @Test
     fun sendIsLevelThree() {
@@ -95,7 +95,7 @@ class WhatsAppToolsTest {
     fun sendRefusesWithoutText() = runBlocking {
         val tool = WhatsAppSendTool(runnerFor(openChatDriver("Елена", "Буду в 8")))
 
-        val result = tool.execute(args("contact" to text("Елена")), "u1")
+        val result = tool.execute(args("name" to text("Елена")), "u1")
 
         assertFalse(result.ok)
         assertEquals("no_text", result.failure)
@@ -194,10 +194,47 @@ class WhatsAppToolsTest {
         val driver = ScriptedDriver(start = screenTree(WA, "WhatsApp", uiNode(text = "Пусто")))
         val tool = VideoCallTool(runnerFor(driver))
 
-        val result = tool.execute(args("contact" to text("Елена")), "u1")
+        val result = tool.execute(args("name" to text("Елена")), "u1")
 
         assertFalse(result.ok)
         assertTrue(result.message.contains("не найдено"))
+    }
+
+    @Test
+    fun sendSearchesChatByNameKey() = runBlocking {
+        val driver = openChatDriver("Елена", "Буду в 8")
+        val tool = WhatsAppSendTool(runnerFor(driver))
+
+        val result = tool.execute(
+            args("name" to text("Елене"), "nameKey" to text("елен"), "text" to text("Буду в 8")),
+            "u1",
+        )
+
+        assertTrue(result.ok)
+        assertTrue(result.message.contains("Елене"))
+        assertTrue(driver.actions.contains("text:" + WA_SEARCH + "=елен"))
+    }
+
+    @Test
+    fun sendFallsBackToSpokenName() = runBlocking {
+        val driver = openChatDriver("Елена", "Буду в 8")
+        val tool = WhatsAppSendTool(runnerFor(driver))
+
+        val result = tool.execute(sendArgs(), "u1")
+
+        assertTrue(result.ok)
+        assertTrue(driver.actions.contains("text:" + WA_SEARCH + "=Елена"))
+    }
+
+    @Test
+    fun sendAcceptsOptionalNameKey() {
+        val spec = WhatsAppSendTool(runnerFor(openChatDriver("Елена", "Буду в 8"))).spec
+
+        assertTrue(spec.args.validate(sendArgs()).isEmpty())
+        assertTrue(
+            spec.args.validate(args("name" to text("Елене"), "nameKey" to text("елен"), "text" to text("Буду в 8")))
+                .isEmpty(),
+        )
     }
 }
 

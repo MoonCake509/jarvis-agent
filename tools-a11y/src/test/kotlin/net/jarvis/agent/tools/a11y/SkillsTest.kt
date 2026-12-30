@@ -274,6 +274,29 @@ class WhatsAppSkillsTest {
         assertTrue(skill.steps.last() is Step.AssertText)
         assertEquals("Буду в 8", (skill.steps.last() as Step.AssertText).text)
     }
+
+    @Test
+    fun sendSearchesByKeyButSpeaksContact() {
+        val skill = Skills.whatsappSend("Елене", "Буду в 8", "елен")
+
+        assertEquals("елен", skill.steps.filterIsInstance<Step.SetText>().first().value)
+        assertTrue(skill.success.contains("Елене"))
+        assertTrue(skill.fallback.contains("Елене"))
+    }
+
+    @Test
+    fun replyWithContactSearchesByKey() {
+        val skill = Skills.whatsappReply("маме Вале", "Да", "мама вал")
+
+        assertEquals("мама вал", skill.steps.filterIsInstance<Step.SetText>().first().value)
+        assertTrue(skill.fallback.contains("маме Вале"))
+    }
+
+    @Test
+    fun skillsWithoutKeySearchByContact() {
+        assertEquals("Елена", Skills.voiceMessage("Елена").steps.filterIsInstance<Step.SetText>().first().value)
+        assertEquals("Елена", Skills.videoCall("Елена").steps.filterIsInstance<Step.SetText>().first().value)
+    }
 }
 
 class SettingsSkillsTest {
