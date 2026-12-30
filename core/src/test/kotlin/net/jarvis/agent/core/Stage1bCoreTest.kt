@@ -404,6 +404,25 @@ class Stage1bCoreTest {
         }
     }
 
+    @Test
+    fun correctionReplacesNameByCanonicalKey() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("call.dial", correctionSchema, { _, _ -> 3 }))
+            val agent = correctionAgent(tool)
+            agent.handle(
+                Utterance.Command(
+                    intent("call.dial", Args.of("name" to ArgValue.Text("маме"), "nameKey" to ArgValue.Text("мама"))),
+                ),
+            )
+
+            agent.handle(Utterance.Correction("u1", "исправь не мама а ольга", "мама", "ольга"))
+
+            val pending = agent.pendingConfirmation()
+            assertEquals("ольга", pending?.intent?.args?.text("name"))
+            assertEquals("ольга", pending?.intent?.args?.text("nameKey"))
+        }
+    }
+
     // --- строгий режим гейта ---
 
     @Test

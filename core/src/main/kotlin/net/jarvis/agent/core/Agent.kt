@@ -209,6 +209,15 @@ class Agent(
                 updated[key] = value
             }
         }
+        // Имя в падеже («маме») само с «мама» не совпадает, но ключ имени уже канонический.
+        val key = intent.args.values["nameKey"]
+        if (key is ArgValue.Text && matches(key.value, from)) {
+            val current = updated["name"]
+            if (current is ArgValue.Text && !matches(current.value, from)) {
+                updated["name"] = ArgValue.Text(to)
+                changed = true
+            }
+        }
         if (!changed) return null
         val name = updated["name"]
         if (name is ArgValue.Text && updated.containsKey("nameKey")) {
