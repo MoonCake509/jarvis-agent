@@ -4,14 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
-import android.os.ParcelFileDescriptor
 import android.provider.Settings
-import moe.shizuku.server.IRemoteProcess
-import moe.shizuku.server.IShizukuService
 import net.jarvis.agent.tools.system.SystemResult
 import net.jarvis.agent.tools.system.WifiController
 import rikka.shizuku.Shizuku
-import java.io.FileInputStream
 
 /** Готов ли Shizuku выдавать команды уровня adb. */
 object ShizukuAccess {
@@ -52,10 +48,6 @@ object ShizukuAccess {
 
 /**
  * Wi-Fi через Shizuku: команда `cmd wifi set-wifi-enabled` в процессе уровня adb.
- *
- * Вспомогательный метод Shizuku.newProcess в API 13.1.5 приватный, поэтому
- * вызываем опубликованный метод AIDL-интерфейса IShizukuService.newProcess —
- * тот же вызов, который библиотека делает внутри себя.
  * Если прав нет или команда не сработала — открываем панель Wi-Fi
  * и честно говорим, что переключатель недоступен.
  */
@@ -70,8 +62,7 @@ class ShizukuWifiController(context: Context) : WifiController {
             return SystemResult.Manual("Shizuku не выдал права")
         }
         val command = arrayOf("cmd", "wifi", "set-wifi-enabled", if (on) "enabled" else "disabled")
-        val code = run(command)
-        if (code == 0) return SystemResult.Applied
+        if (ShizukuShell.run(command) == 0) return SystemResult.Applied
         openPanel()
         return SystemResult.Manual("команда через Shizuku не сработала")
     }
@@ -81,33 +72,6 @@ class ShizukuWifiController(context: Context) : WifiController {
         wifi?.isWifiEnabled == true
     } catch (e: Exception) {
         false
-    }
-
-    private fun run(command: Array<String>): Int = try {
-        val service = IShizukuService.Stub.asInterface(Shizuku.getBinder()) ?: return -1
-        val process: IRemoteProcess = service.newProcess(command, null, null)
-        drain(process.inputStream)
-        drain(process.errorStream)
-        val code = process.waitFor()
-        process.destroy()
-        code
-    } catch (e: Throwable) {
-        -1
-    }
-
-    /** Вычитываем потоки до конца, чтобы команда не зависла на полном буфере. */
-    private fun drain(descriptor: ParcelFileDescriptor?) {
-        if (descriptor == null) return
-        try {
-            FileInputStream(descriptor.fileDescriptor).use { stream ->
-                val buffer = ByteArray(1024)
-                while (stream.read(buffer) > 0) {
-                    // содержимое нам не нужно, нужен только код возврата
-                }
-            }
-        } catch (e: Throwable) {
-            // поток закрыт — код возврата всё равно прочитаем
-        }
     }
 
     private fun openPanel() {
