@@ -274,3 +274,100 @@ adb shell appops set net.jarvis.agent WRITE_SETTINGS allow
 R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
 ```
 
+## Блок 3: тесты, APK и установка
+
+Раздел описывает состояние после блока 3 (этап 2: Telegram и LLM-шлюз). Разделы выше относятся к блокам 0, 1 и 2.
+
+### Тесты
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test
+```
+
+Профильные задачи новых модулей (каждая прогоняет debug и release):
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :llm:test
+R:\Android\gradle\current\bin\gradle.bat :telegram:test
+```
+
+Число тестов после блока 3 (`gradle.bat test`, падений 0):
+
+| Модуль | Разных тестов | Прогонов | Наборов |
+| --- | --- | --- | --- |
+| core | 121 | 242 | 9 |
+| nlu | 188 | 376 | 5 |
+| tools-local | 85 | 170 | 3 |
+| tools-system | 149 | 298 | 4 |
+| tools-a11y | 73 | 146 | 8 |
+| voice | 9 | 18 | 1 |
+| llm | 43 | 86 | 3 |
+| telegram | 27 | 54 | 1 |
+| app | 118 | 236 | 7 |
+| Итого | 813 | 1626 | 41 |
+
+Каждый тест выполняется дважды — в debug и release, поэтому 1626 прогонов — это 813 разных тестов в 41 наборе (82 файла отчётов). Отчёты: `build\reports\tests`, XML — в `build\test-results`.
+
+### APK блока 3
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
+```
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk |
+| Размер | 24 709 902 байт |
+| SHA-256 | 90DAD0B5C3E92A05D35EE42A4D272B27A4F331D4FD8BF3D1C3E9B2820E85C7B8 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 3 / 0.3.0-block3 |
+| minSdk / targetSdk | 30 / 35 |
+
+Приложение multi-dex: 17 файлов `classes*.dex`. Новые внешние зависимости в блоке 3 не добавлялись: TDLib не подключён (ADR-036), модули `llm` и `telegram` подключены как проекты. Проверка артефакта:
+
+```bat
+R:\Android\sdk\build-tools\35.0.0\aapt2.exe dump badging R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\build-tools\35.0.0\aapt2.exe dump permissions R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+powershell -NoProfile -Command "(Get-FileHash 'R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk' -Algorithm SHA256).Hash"
+```
+
+В badging видны `versionCode='3'`, `versionName='0.3.0-block3'`, `android.permission.INTERNET` и `android.permission.SEND_SMS`.
+
+### Установка на телефон
+
+Телефон по USB с включённой отладкой. В блоке 3 устройство не подключалось, `adb devices` пуст, поэтому установка и запуск не проверены.
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe devices
+R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\platform-tools\adb.exe shell am start -n net.jarvis.agent/.MainActivity
+```
+
+Что включается руками (не проверено на устройстве):
+
+```bat
+:: SMS — без разрешения инструмент честно отказывает
+adb shell pm grant net.jarvis.agent android.permission.SEND_SMS
+
+:: подключённые устройства — Bluetooth
+adb shell pm grant net.jarvis.agent android.permission.BLUETOOTH_CONNECT
+
+:: банкоматы — геолокация
+adb shell pm grant net.jarvis.agent android.permission.ACCESS_FINE_LOCATION
+```
+
+- Шлюз LLM: «Настройки → Модель: шлюз LLM» — адрес OpenAI-совместимого шлюза, модель и токен. Токен сохраняется в Keystore и на экране не показывается. Пока шлюз не настроен, справочные вопросы и запасной разбор не работают.
+- Telegram: клиент не подключён, все команды отвечают «Telegram не подключён» (ADR-036). Ключи `api_id` и `api_hash` сохраняются через `SettingsController.saveTelegramKeys`, но поля ввода на экране настроек нет.
+- Всё, что включалось в блоках 1 и 2 (служба доступности, доступ к уведомлениям, Shizuku, папка экспорта, запись экрана), включается так же, как описано выше.
+
+Диагностика на устройстве — logcat с префиксом тега `Jarvis.`:
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
+```
+
+Факты о вызовах модели пишутся с тегом `Jarvis.llm`: только факт вызова и ошибка, без токена и без текстов запросов.
