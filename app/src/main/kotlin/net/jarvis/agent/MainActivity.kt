@@ -2,6 +2,9 @@ package net.jarvis.agent
 
 import android.Manifest
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -11,16 +14,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import net.jarvis.agent.assistant.AssistantController
+import net.jarvis.agent.settings.SettingsController
+import net.jarvis.agent.tools.a11y.android.ProjectionHub
 import net.jarvis.agent.tools.system.android.ShizukuAccess
 import net.jarvis.agent.ui.ConfirmationPanel
 import net.jarvis.agent.ui.JournalScreen
 import net.jarvis.agent.ui.MainScreen
+import net.jarvis.agent.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -28,15 +35,69 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as JarvisApp).container
+        val projectionManager = getSystemService(MediaProjectionManager::class.java)
         setContent {
-            val launcher = rememberLauncherForActivityResult(
+            var settingsVersion by remember { mutableIntStateOf(0) }
+            var pendingConsent by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+
+            val permissions = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions(),
             ) { }
-            LaunchedEffect(Unit) { launcher.launch(RUNTIME_PERMISSIONS) }
+            LaunchedEffect(Unit) { permissions.launch(RUNTIME_PERMISSIONS) }
+
+            val folderPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree(),
+            ) { uri: Uri? ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                } catch (e: Exception) {
+                    // доступ не сохранится — папку придётся выбрать заново
+                }
+                container.settingsController.setExportFolder(uri.toString())
+                settingsVersion += 1
+            }
+
+            val projection = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                val data = result.data
+                var granted = false
+                if (result.resultCode == RESULT_OK && data != null && projectionManager != null) {
+                    try {
+                        ProjectionHub.store(projectionManager.getMediaProjection(result.resultCode, data))
+                        granted = ProjectionHub.hasToken()
+                    } catch (e: Exception) {
+                        // система отозвала согласие — инструмент скажет об этом
+                    }
+                }
+                val callback = pendingConsent
+                pendingConsent = null
+                callback?.invoke(granted)
+            }
+
+            LaunchedEffect(Unit) {
+                ProjectionHub.consentRequester = { onResult ->
+                    val intent = projectionManager?.createScreenCaptureIntent()
+                    if (intent == null) {
+                        onResult(false)
+                    } else {
+                        pendingConsent = onResult
+                        projection.launch(intent)
+                    }
+                }
+            }
+
             JarvisRoot(
                 controller = container.controller,
+                settings = container.settingsController,
+                settingsVersion = settingsVersion,
                 onOpenAccessibility = { openAccessibilitySettings() },
                 onRequestShizuku = { ShizukuAccess.request() },
+                onPickExportFolder = { folderPicker.launch(null) },
             )
         }
     }
@@ -46,28 +107,49 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        val RUNTIME_PERMISSIONS = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.CAMERA,
-            Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.ANSWER_PHONE_CALLS,
-            Manifest.permission.READ_CALL_LOG,
-        )
+        val RUNTIME_PERMISSIONS: Array<String> = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            add(Manifest.permission.POST_NOTIFICATIONS)
+            add(Manifest.permission.CAMERA)
+            add(Manifest.permission.CALL_PHONE)
+            add(Manifest.permission.READ_CONTACTS)
+            add(Manifest.permission.WRITE_CONTACTS)
+            add(Manifest.permission.READ_PHONE_STATE)
+            add(Manifest.permission.ANSWER_PHONE_CALLS)
+            add(Manifest.permission.READ_CALL_LOG)
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            add(Manifest.permission.READ_CALENDAR)
+            add(Manifest.permission.WRITE_CALENDAR)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }.toTypedArray()
     }
 }
 
-/** Три экрана: подтверждение, журнал и главный экран «Ореол». */
+/** Четыре экрана: подтверждение, журнал, настройки и главный экран «Ореол». */
 @Composable
 fun JarvisRoot(
     controller: AssistantController,
+    settings: SettingsController,
+    settingsVersion: Int,
     onOpenAccessibility: () -> Unit,
     onRequestShizuku: () -> Unit,
+    onPickExportFolder: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var settingsState by remember { mutableStateOf(settings.state()) }
+    LaunchedEffect(settingsVersion, settingsOpen) {
+        if (settingsOpen) settingsState = settings.state()
+    }
     val confirmation = state.confirmation
     when {
         confirmation != null -> ConfirmationPanel(
@@ -83,6 +165,27 @@ fun JarvisRoot(
             entries = state.journal,
             onBack = { journalOpen = false },
         )
+        settingsOpen -> SettingsScreen(
+            state = settingsState,
+            onBack = { settingsOpen = false },
+            onSelectVoice = { name ->
+                settings.selectVoice(name)
+                settingsState = settings.state()
+            },
+            onVolumeDelta = { delta ->
+                settings.volumeDelta(delta)
+                settingsState = settings.state()
+            },
+            onStrictChange = { strict ->
+                settings.setStrict(strict)
+                settingsState = settings.state()
+            },
+            onPickExportFolder = onPickExportFolder,
+            onExportNow = {
+                settingsOpen = false
+                controller.submit("Экспортируй мои данные")
+            },
+        )
         else -> MainScreen(
             state = state,
             onPressStart = controller::startListening,
@@ -90,6 +193,10 @@ fun JarvisRoot(
             onUndo = controller::undo,
             onToggleDetails = controller::toggleDetails,
             onOpenJournal = { journalOpen = true },
+            onOpenSettings = {
+                settingsState = settings.state()
+                settingsOpen = true
+            },
             onOpenAccessibility = onOpenAccessibility,
             onRequestShizuku = onRequestShizuku,
         )

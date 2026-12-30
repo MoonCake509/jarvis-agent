@@ -35,6 +35,7 @@ fun MainScreen(
     onUndo: () -> Unit,
     onToggleDetails: () -> Unit,
     onOpenJournal: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onRequestShizuku: () -> Unit,
 ) {
@@ -69,6 +70,7 @@ fun MainScreen(
             Spacer(modifier = Modifier.height(JarvisSpace.Sm))
             state.summary.details.forEach { detail -> DetailRow(detail) }
             DetailRow("Журнал действий", onClick = onOpenJournal)
+            DetailRow("Настройки", onClick = onOpenSettings)
             DetailRow("Служба доступности", onClick = onOpenAccessibility)
             DetailRow("Права Shizuku", onClick = onRequestShizuku)
         }
