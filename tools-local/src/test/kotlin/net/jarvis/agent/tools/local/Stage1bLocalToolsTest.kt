@@ -22,13 +22,19 @@ private class TestScheduler : AlarmScheduler {
     val reminders = mutableListOf<Reminder>()
     val cancelled = mutableListOf<Long>()
 
-    override fun scheduleAlarm(alarm: Alarm) = Unit
+    override fun canScheduleExactAlarms(): Boolean = true
+
+    override fun scheduleAlarm(alarm: Alarm): ScheduleResult = ScheduleResult.Scheduled
+
     override fun cancelAlarm(alarmId: Long) = Unit
-    override fun scheduleTimer(timer: TimerItem) = Unit
+
+    override fun scheduleTimer(timer: TimerItem): ScheduleResult = ScheduleResult.Scheduled
+
     override fun cancelTimer(timerId: Long) = Unit
 
-    override fun scheduleReminder(reminder: Reminder) {
+    override fun scheduleReminder(reminder: Reminder): ScheduleResult {
         reminders += reminder
+        return ScheduleResult.Scheduled
     }
 
     override fun cancelReminder(reminderId: Long) {

@@ -4,71 +4,91 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import net.jarvis.agent.tools.local.Alarm
 import net.jarvis.agent.tools.local.AlarmRules
 import net.jarvis.agent.tools.local.AlarmScheduler
 import net.jarvis.agent.tools.local.Reminder
+import net.jarvis.agent.tools.local.ScheduleResult
 import net.jarvis.agent.tools.local.TimerItem
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
  * Планировщик на AlarmManager.setAlarmClock: срабатывание видно пользователю
- * и не требует разрешения на точные будильники.
+ * и не откладывается системой. С API 31 точное срабатывание требует
+ * SCHEDULE_EXACT_ALARM или USE_EXACT_ALARM, поэтому доступ проверяем заранее
+ * и отказываем значением, а не SecurityException.
  */
 class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
 
-    private val alarmManager = context.getSystemService(AlarmManager::class.java)
+    private val alarmManager: AlarmManager? = context.getSystemService(AlarmManager::class.java)
 
-    override fun scheduleAlarm(alarm: Alarm) {
-        val next = AlarmRules.nextOccurrence(alarm, LocalDateTime.now()) ?: return
+    override fun canScheduleExactAlarms(): Boolean {
+        val manager = alarmManager ?: return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return manager.canScheduleExactAlarms()
+    }
+
+    override fun scheduleAlarm(alarm: Alarm): ScheduleResult {
+        val next = AlarmRules.nextOccurrence(alarm, LocalDateTime.now())
+            ?: return ScheduleResult.Failed("у будильника нет следующего срабатывания")
         val triggerAt = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        schedule(triggerAt, ACTION_ALARM, alarm.id, "Будильник", alarm.label)
+        return schedule(triggerAt, ACTION_ALARM, alarm.id, "Будильник", alarm.label)
     }
 
     override fun cancelAlarm(alarmId: Long) = cancel(ACTION_ALARM, alarmId)
 
-    override fun scheduleTimer(timer: TimerItem) {
+    override fun scheduleTimer(timer: TimerItem): ScheduleResult =
         schedule(timer.endsAtMillis, ACTION_TIMER, timer.id, "Таймер", timer.label)
-    }
 
     override fun cancelTimer(timerId: Long) = cancel(ACTION_TIMER, timerId)
 
-    override fun scheduleReminder(reminder: Reminder) {
+    override fun scheduleReminder(reminder: Reminder): ScheduleResult =
         schedule(reminder.triggerAtMillis, ACTION_REMINDER, reminder.id, "Напоминание", reminder.text)
-    }
 
     override fun cancelReminder(reminderId: Long) = cancel(ACTION_REMINDER, reminderId)
 
-    private fun schedule(triggerAtMillis: Long, action: String, id: Long, title: String, text: String) {
-        val operation = PendingIntent.getBroadcast(
-            context,
-            requestCode(action, id),
-            Intent(context, JarvisAlarmReceiver::class.java).apply {
-                this.action = action
-                putExtra(EXTRA_ID, id)
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_TEXT, text)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val show = PendingIntent.getActivity(
-            context,
-            requestCode(action, id) + 1,
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMillis, show), operation)
+    private fun schedule(triggerAtMillis: Long, action: String, id: Long, title: String, text: String): ScheduleResult {
+        val manager = alarmManager ?: return ScheduleResult.Failed("нет доступа к AlarmManager")
+        if (!canScheduleExactAlarms()) return ScheduleResult.NoExactAlarmPermission
+        return try {
+            val operation = PendingIntent.getBroadcast(
+                context,
+                requestCode(action, id),
+                Intent(context, JarvisAlarmReceiver::class.java).apply {
+                    this.action = action
+                    putExtra(EXTRA_ID, id)
+                    putExtra(EXTRA_TITLE, title)
+                    putExtra(EXTRA_TEXT, text)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val show = PendingIntent.getActivity(
+                context,
+                requestCode(action, id) + 1,
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            manager.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMillis, show), operation)
+            ScheduleResult.Scheduled
+        } catch (e: SecurityException) {
+            // Разрешение отозвали между проверкой и установкой.
+            ScheduleResult.NoExactAlarmPermission
+        } catch (e: Exception) {
+            ScheduleResult.Failed(e.message ?: e.javaClass.simpleName)
+        }
     }
 
     private fun cancel(action: String, id: Long) {
+        val manager = alarmManager ?: return
         val operation = PendingIntent.getBroadcast(
             context,
             requestCode(action, id),
             Intent(context, JarvisAlarmReceiver::class.java).apply { this.action = action },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        alarmManager.cancel(operation)
+        manager.cancel(operation)
     }
 
     private fun requestCode(action: String, id: Long): Int = (action.hashCode() + id).toInt()

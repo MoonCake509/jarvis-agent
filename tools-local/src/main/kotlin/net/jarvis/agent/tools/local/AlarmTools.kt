@@ -69,9 +69,14 @@ class AlarmCreateTool(
             if (existing.enabled) {
                 return ToolResult(ok = true, message = "Будильник на " + at + " уже стоит.")
             }
+            exactAlarmBlock(scheduler)?.let { return it }
             val restored = existing.copy(enabled = true, skipEpochDay = null)
             store.updateAlarm(restored)
-            scheduler.scheduleAlarm(restored)
+            val refusal = scheduleRefusal(scheduler.scheduleAlarm(restored))
+            if (refusal != null) {
+                store.updateAlarm(existing)
+                return refusal
+            }
             return ToolResult(
                 ok = true,
                 message = "Будильник на " + at + " снова включён.",
@@ -79,6 +84,7 @@ class AlarmCreateTool(
             )
         }
 
+        exactAlarmBlock(scheduler)?.let { return it }
         val created = store.addAlarm(
             Alarm(
                 hour = hour,
@@ -89,7 +95,11 @@ class AlarmCreateTool(
                 createdAtMillis = clock.nowMillis(),
             ),
         )
-        scheduler.scheduleAlarm(created)
+        val refusal = scheduleRefusal(scheduler.scheduleAlarm(created))
+        if (refusal != null) {
+            store.removeAlarm(created.id)
+            return refusal
+        }
         return ToolResult(
             ok = true,
             message = "Поставил будильник на " + at + ".",
@@ -187,7 +197,10 @@ class AlarmDisableTool(
         val targets = resolve(args)
         if (targets.isEmpty()) return ToolResult(ok = true, message = "Подходящих будильников нет.")
         val day = args.number("dayEpochDay")
+        val needsSchedule = targets.any { day != null && it.daysMask != 0 }
+        if (needsSchedule) exactAlarmBlock(scheduler)?.let { return it }
         val ids = mutableListOf<String>()
+        val processed = mutableListOf<Alarm>()
         for (alarm in targets) {
             val updated = if (day != null && alarm.daysMask != 0) {
                 alarm.copy(skipEpochDay = day)
@@ -196,7 +209,14 @@ class AlarmDisableTool(
             }
             if (store.updateAlarm(updated)) {
                 scheduler.cancelAlarm(alarm.id)
-                if (updated.enabled) scheduler.scheduleAlarm(updated)
+                processed += alarm
+                if (updated.enabled) {
+                    val refusal = scheduleRefusal(scheduler.scheduleAlarm(updated))
+                    if (refusal != null) {
+                        processed.forEach { store.updateAlarm(it) }
+                        return refusal
+                    }
+                }
                 ids += alarm.id.toString()
             }
         }
@@ -259,11 +279,18 @@ class AlarmEnableTool(
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
         val targets = resolve(args)
         if (targets.isEmpty()) return ToolResult(ok = true, message = "Включать нечего.")
+        exactAlarmBlock(scheduler)?.let { return it }
         val ids = mutableListOf<String>()
+        val processed = mutableListOf<Alarm>()
         for (alarm in targets) {
             val updated = alarm.copy(enabled = true, skipEpochDay = null)
             if (store.updateAlarm(updated)) {
-                scheduler.scheduleAlarm(updated)
+                processed += alarm
+                val refusal = scheduleRefusal(scheduler.scheduleAlarm(updated))
+                if (refusal != null) {
+                    processed.forEach { store.updateAlarm(it) }
+                    return refusal
+                }
                 ids += alarm.id.toString()
             }
         }

@@ -21,11 +21,27 @@ class RecordingScheduler : AlarmScheduler {
     val reminders = mutableListOf<Reminder>()
     val cancelledReminders = mutableListOf<Long>()
 
-    override fun scheduleAlarm(alarm: Alarm) { alarms += alarm }
+    override fun canScheduleExactAlarms(): Boolean = true
+
+    override fun scheduleAlarm(alarm: Alarm): ScheduleResult {
+        alarms += alarm
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelAlarm(alarmId: Long) { cancelledAlarms += alarmId }
-    override fun scheduleTimer(timer: TimerItem) { timers += timer }
+
+    override fun scheduleTimer(timer: TimerItem): ScheduleResult {
+        timers += timer
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelTimer(timerId: Long) { cancelledTimers += timerId }
-    override fun scheduleReminder(reminder: Reminder) { reminders += reminder }
+
+    override fun scheduleReminder(reminder: Reminder): ScheduleResult {
+        reminders += reminder
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelReminder(reminderId: Long) { cancelledReminders += reminderId }
 }
 

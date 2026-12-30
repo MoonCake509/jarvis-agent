@@ -52,10 +52,15 @@ class ReminderCreateTool(
             ?: return ToolResult(ok = false, message = "Не понял, о чём напомнить.")
         if (text.isBlank()) return ToolResult(ok = false, message = "Не понял, о чём напомнить.")
 
+        exactAlarmBlock(scheduler)?.let { return it }
         val created = store.addReminder(
             Reminder(triggerAtMillis = triggerAt, text = text, createdAtMillis = clock.nowMillis()),
         )
-        scheduler.scheduleReminder(created)
+        val refusal = scheduleRefusal(scheduler.scheduleReminder(created))
+        if (refusal != null) {
+            store.removeReminder(created.id)
+            return refusal
+        }
         return ToolResult(
             ok = true,
             message = "Напомню " + TimeFormat.dateTime(at(triggerAt), now()) + ": " + text + ".",

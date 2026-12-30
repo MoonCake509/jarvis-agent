@@ -43,6 +43,7 @@ class TimerCreateTool(
         val duration = args.number("durationMillis")
             ?: return ToolResult(ok = false, message = "Не понял длительность таймера.")
         if (duration <= 0L) return ToolResult(ok = false, message = "Длительность должна быть больше нуля.")
+        exactAlarmBlock(scheduler)?.let { return it }
         val now = clock.nowMillis()
         val created = store.addTimer(
             TimerItem(
@@ -52,7 +53,12 @@ class TimerCreateTool(
                 label = args.text("label") ?: "",
             ),
         )
-        scheduler.scheduleTimer(created)
+        val refusal = scheduleRefusal(scheduler.scheduleTimer(created))
+        if (refusal != null) {
+            // Удалить таймер нельзя: в хранилище есть только снятие, им и откатываем.
+            store.updateTimer(created.copy(active = false))
+            return refusal
+        }
         return ToolResult(
             ok = true,
             message = "Таймер на " + TimeFormat.duration(duration) + " запущен.",

@@ -41,6 +41,7 @@ import net.jarvis.agent.tools.local.ExportSink
 import net.jarvis.agent.tools.local.FileExportSink
 import net.jarvis.agent.tools.local.InMemoryLocalStore
 import net.jarvis.agent.tools.local.Reminder
+import net.jarvis.agent.tools.local.ScheduleResult
 import net.jarvis.agent.tools.local.TimerItem
 import net.jarvis.agent.tools.system.AppLauncher
 import net.jarvis.agent.tools.system.BatteryReader
@@ -106,11 +107,30 @@ class RecordingScheduler : AlarmScheduler {
     val reminders = mutableListOf<Reminder>()
     val cancelledReminders = mutableListOf<Long>()
 
-    override fun scheduleAlarm(alarm: Alarm) { alarms += alarm }
+    /** Точные будильники: тест может запретить их и проверить честный отказ. */
+    var exactAlarms: Boolean = true
+
+    override fun canScheduleExactAlarms(): Boolean = exactAlarms
+
+    override fun scheduleAlarm(alarm: Alarm): ScheduleResult {
+        alarms += alarm
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelAlarm(alarmId: Long) { cancelledAlarms += alarmId }
-    override fun scheduleTimer(timer: TimerItem) { timers += timer }
+
+    override fun scheduleTimer(timer: TimerItem): ScheduleResult {
+        timers += timer
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelTimer(timerId: Long) { cancelledTimers += timerId }
-    override fun scheduleReminder(reminder: Reminder) { reminders += reminder }
+
+    override fun scheduleReminder(reminder: Reminder): ScheduleResult {
+        reminders += reminder
+        return ScheduleResult.Scheduled
+    }
+
     override fun cancelReminder(reminderId: Long) { cancelledReminders += reminderId }
 }
 

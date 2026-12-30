@@ -39,7 +39,7 @@ sealed class AgentReply {
     data class AskAgain(val message: String, val reason: AskReason) : AgentReply()
     data class Refused(val message: String, val reason: RefuseReason) : AgentReply()
     data class Cancelled(val message: String) : AgentReply()
-    data class Failed(val message: String) : AgentReply()
+    data class Failed(val message: String, val failure: String? = null) : AgentReply()
     data class Repeated(val message: String) : AgentReply()
     data class Nothing(val message: String) : AgentReply()
 }
@@ -353,7 +353,7 @@ class Agent(
         if (!result.ok) {
             JarvisLog.w("agent", "ошибка выполнения " + intent.toolId + ": " + result.message)
             writeJournal(intent, level, "ошибка выполнения", result.message, record)
-            return AgentReply.Failed(result.message)
+            return AgentReply.Failed(result.message, result.failure)
         }
         JarvisLog.i("agent", "выполнено " + intent.toolId + " (уровень " + level + "): " + result.message)
 

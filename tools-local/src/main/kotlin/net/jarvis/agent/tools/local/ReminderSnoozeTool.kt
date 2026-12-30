@@ -52,14 +52,21 @@ class ReminderSnoozeTool(
             ?: return ToolResult(ok = false, message = "Не понял, на сколько отложить.", failure = "no_minutes")
         val targets = resolve(args)
         if (targets.isEmpty()) return ToolResult(ok = true, message = "Напоминаний нет.")
+        exactAlarmBlock(scheduler)?.let { return it }
         val shift = minutes * 60_000L
         val ids = mutableListOf<String>()
+        val processed = mutableListOf<Reminder>()
         expected.clear()
         for (reminder in targets) {
             val updated = reminder.copy(triggerAtMillis = reminder.triggerAtMillis + shift)
             if (store.updateReminder(updated)) {
                 scheduler.cancelReminder(reminder.id)
-                scheduler.scheduleReminder(updated)
+                processed += reminder
+                val refusal = scheduleRefusal(scheduler.scheduleReminder(updated))
+                if (refusal != null) {
+                    processed.forEach { store.updateReminder(it) }
+                    return refusal
+                }
                 expected[updated.id] = updated.triggerAtMillis
                 ids += reminder.id.toString()
             }
