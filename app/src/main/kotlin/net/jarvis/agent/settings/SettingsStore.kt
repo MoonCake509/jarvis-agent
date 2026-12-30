@@ -5,8 +5,9 @@ data class LlmProviderEntry(val name: String, val baseUrl: String, val model: St
 
 /**
  * Настройки приложения: голос и громкость синтеза, режим подтверждений, папка экспорта,
- * шлюз LLM (адрес и модель), ключи Telegram, адрес сервера Jarvis и файл выписки.
- * Токены шлюза и сервера лежат отдельно, в Keystore.
+ * шлюз LLM (адрес и модель), ключи Telegram, адрес сервера Jarvis, файл выписки,
+ * синхронизация, умный дом и тихие часы.
+ * Токены шлюза, сервера и умного дома лежат отдельно, в Keystore.
  */
 data class AppSettings(
     val voice: String? = null,
@@ -22,10 +23,35 @@ data class AppSettings(
     val serverBaseUrl: String? = null,
     /** Файл выписки банка, который владелец выбрал в настройках. */
     val statementUri: String? = null,
+    /** Синхронизация включена владельцем: без этого фоновый обмен не запускается. */
+    val syncEnabled: Boolean = false,
+    /** Интервал фоновой синхронизации в минутах: WorkManager не запускает задачи чаще 15 минут. */
+    val syncIntervalMinutes: Int = DEFAULT_SYNC_INTERVAL_MINUTES,
+    /** Адрес Home Assistant, например http://192.168.1.20:8123. */
+    val homeBaseUrl: String? = null,
+    /** Тихие часы: проактивные уведомления не показываются. */
+    val quietEnabled: Boolean = true,
+    val quietFromHour: Int = DEFAULT_QUIET_FROM_HOUR,
+    val quietToHour: Int = DEFAULT_QUIET_TO_HOUR,
 ) {
     companion object {
         const val DEFAULT_VOLUME = 80
         const val DEFAULT_LLM_TIMEOUT_MILLIS = 15_000L
+        const val DEFAULT_SYNC_INTERVAL_MINUTES = 30
+        const val MIN_SYNC_INTERVAL_MINUTES = 15
+        const val MAX_SYNC_INTERVAL_MINUTES = 360
+        const val DEFAULT_QUIET_FROM_HOUR = 22
+        const val DEFAULT_QUIET_TO_HOUR = 8
+    }
+}
+
+/** Тихий час: интервал может переходить через полночь (с 22 до 8). */
+fun AppSettings.quietNow(hour: Int): Boolean {
+    if (!quietEnabled) return false
+    return if (quietFromHour <= quietToHour) {
+        hour >= quietFromHour && hour < quietToHour
+    } else {
+        hour >= quietFromHour || hour < quietToHour
     }
 }
 

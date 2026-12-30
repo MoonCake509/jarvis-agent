@@ -27,10 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import net.jarvis.agent.settings.SettingsUiState
 
+/** Интервалы фоновой синхронизации: меньше 15 минут WorkManager не примет. */
+private val SYNC_INTERVALS = listOf(15, 30, 60)
+
 /**
  * Экран настроек: голос и громкость синтеза, режим подтверждений, шлюз LLM,
- * сервер Jarvis, файл выписки, папка экспорта и разделы команд из реестра.
- * Всё меняется сразу и запоминается.
+ * сервер Jarvis, синхронизация, умный дом, тихие часы, файл выписки, папка
+ * экспорта и разделы команд из реестра. Всё меняется сразу и запоминается.
  */
 @Composable
 fun SettingsScreen(
@@ -44,12 +47,18 @@ fun SettingsScreen(
     onSaveLlm: (String, String, String) -> Unit,
     onSaveServer: (String, String) -> Unit,
     onPickStatement: () -> Unit,
+    onSyncEnabledChange: (Boolean) -> Unit,
+    onSyncIntervalChange: (Int) -> Unit,
+    onSaveHome: (String, String) -> Unit,
+    onQuietChange: (Boolean, Int, Int) -> Unit,
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
     var llmModel by remember { mutableStateOf(state.llmModel) }
     var llmToken by remember { mutableStateOf("") }
     var serverBaseUrl by remember { mutableStateOf(state.serverBaseUrl) }
     var serverToken by remember { mutableStateOf("") }
+    var homeBaseUrl by remember { mutableStateOf(state.homeBaseUrl) }
+    var homeToken by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -195,6 +204,107 @@ fun SettingsScreen(
                         "Сервер не настроен: без адреса и токена команды данных не работают."
                     },
                 )
+            }
+
+            item { SectionTitle("Синхронизация") }
+            item {
+                SettingRow(
+                    text = "Выключена",
+                    selected = !state.syncEnabled,
+                    onClick = { onSyncEnabledChange(false) },
+                )
+            }
+            item {
+                SettingRow(
+                    text = "Включена: заметки, журнал, напоминания, будильники, задачи и списки",
+                    selected = state.syncEnabled,
+                    onClick = { onSyncEnabledChange(true) },
+                )
+            }
+            item { SectionTitle("Интервал обмена: " + state.syncIntervalMinutes + " мин") }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    for (minutes in SYNC_INTERVALS) {
+                        ActionButton(text = minutes.toString() + " мин", onClick = { onSyncIntervalChange(minutes) })
+                        Spacer(modifier = Modifier.width(JarvisSpace.Sm))
+                    }
+                }
+            }
+            if (state.syncStatus.isNotBlank()) {
+                item { Hint(state.syncStatus) }
+            }
+            item {
+                Hint(
+                    "Фоновый обмен работает не чаще чем раз в 15 минут. Honor и MagicOS " +
+                        "могут откладывать фоновые задачи: добавь приложение в список без " +
+                        "ограничений батареи.",
+                )
+            }
+
+            item { SectionTitle("Умный дом") }
+            item {
+                OutlinedTextField(
+                    value = homeBaseUrl,
+                    onValueChange = { homeBaseUrl = it },
+                    label = { Text("Адрес Home Assistant") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = homeToken,
+                    onValueChange = { homeToken = it },
+                    label = { Text("Токен умного дома: хранится в Keystore") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(
+                        text = "Сохранить умный дом",
+                        onClick = {
+                            onSaveHome(homeBaseUrl, homeToken)
+                            homeToken = ""
+                        },
+                    )
+                }
+            }
+            item {
+                Hint(
+                    if (state.homeConfigured) {
+                        "Умный дом настроен: свет, климат, шторы, замки, гараж и сценарии работают."
+                    } else {
+                        "Умный дом не настроен: без адреса и токена команды дома отвечают отказом."
+                    },
+                )
+            }
+
+            item { SectionTitle("Тихие часы") }
+            item {
+                SettingRow(
+                    text = "Выключены",
+                    selected = !state.quietEnabled,
+                    onClick = { onQuietChange(false, state.quietFromHour, state.quietToHour) },
+                )
+            }
+            item {
+                SettingRow(
+                    text = "С 22 до 8",
+                    selected = state.quietEnabled && state.quietFromHour == 22 && state.quietToHour == 8,
+                    onClick = { onQuietChange(true, 22, 8) },
+                )
+            }
+            item {
+                SettingRow(
+                    text = "С 23 до 7",
+                    selected = state.quietEnabled && state.quietFromHour == 23 && state.quietToHour == 7,
+                    onClick = { onQuietChange(true, 23, 7) },
+                )
+            }
+            item {
+                Hint("В тихие часы проактивные уведомления не показываются: сводки и сигналы ждут до утра.")
             }
 
             item { SectionTitle("Выписка банка") }

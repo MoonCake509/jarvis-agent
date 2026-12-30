@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.WRITE_CALENDAR)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_AUDIO)
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
@@ -233,6 +234,22 @@ fun JarvisRoot(
                 settingsState = settings.state()
             },
             onPickStatement = onPickStatement,
+            onSyncEnabledChange = { enabled ->
+                settings.setSyncEnabled(enabled)
+                settingsState = settings.state()
+            },
+            onSyncIntervalChange = { minutes ->
+                settings.setSyncInterval(minutes)
+                settingsState = settings.state()
+            },
+            onSaveHome = { baseUrl, token ->
+                settings.saveHome(baseUrl, token)
+                settingsState = settings.state()
+            },
+            onQuietChange = { enabled, from, to ->
+                settings.setQuietHours(enabled, from, to)
+                settingsState = settings.state()
+            },
         )
         else -> MainScreen(
             state = state,

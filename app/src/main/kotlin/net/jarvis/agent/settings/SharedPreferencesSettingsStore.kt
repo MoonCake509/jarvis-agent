@@ -20,6 +20,13 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         telegramApiHash = prefs.getString(KEY_TG_API_HASH, null),
         serverBaseUrl = prefs.getString(KEY_SERVER_BASE_URL, null),
         statementUri = prefs.getString(KEY_STATEMENT_URI, null),
+        syncEnabled = prefs.getBoolean(KEY_SYNC_ENABLED, false),
+        syncIntervalMinutes = prefs.getInt(KEY_SYNC_INTERVAL, AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES)
+            .coerceIn(AppSettings.MIN_SYNC_INTERVAL_MINUTES, AppSettings.MAX_SYNC_INTERVAL_MINUTES),
+        homeBaseUrl = prefs.getString(KEY_HOME_BASE_URL, null),
+        quietEnabled = prefs.getBoolean(KEY_QUIET_ENABLED, true),
+        quietFromHour = prefs.getInt(KEY_QUIET_FROM, AppSettings.DEFAULT_QUIET_FROM_HOUR).coerceIn(0, 23),
+        quietToHour = prefs.getInt(KEY_QUIET_TO, AppSettings.DEFAULT_QUIET_TO_HOUR).coerceIn(0, 23),
     )
 
     override fun save(settings: AppSettings) {
@@ -35,6 +42,16 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_TG_API_HASH, settings.telegramApiHash)
             .putString(KEY_SERVER_BASE_URL, settings.serverBaseUrl)
             .putString(KEY_STATEMENT_URI, settings.statementUri)
+            .putBoolean(KEY_SYNC_ENABLED, settings.syncEnabled)
+            .putInt(
+                KEY_SYNC_INTERVAL,
+                settings.syncIntervalMinutes
+                    .coerceIn(AppSettings.MIN_SYNC_INTERVAL_MINUTES, AppSettings.MAX_SYNC_INTERVAL_MINUTES),
+            )
+            .putString(KEY_HOME_BASE_URL, settings.homeBaseUrl)
+            .putBoolean(KEY_QUIET_ENABLED, settings.quietEnabled)
+            .putInt(KEY_QUIET_FROM, settings.quietFromHour.coerceIn(0, 23))
+            .putInt(KEY_QUIET_TO, settings.quietToHour.coerceIn(0, 23))
             .apply()
     }
 
@@ -66,5 +83,11 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         const val KEY_TG_API_HASH = "telegram_api_hash"
         const val KEY_SERVER_BASE_URL = "server_base_url"
         const val KEY_STATEMENT_URI = "statement_uri"
+        const val KEY_SYNC_ENABLED = "sync_enabled"
+        const val KEY_SYNC_INTERVAL = "sync_interval_minutes"
+        const val KEY_HOME_BASE_URL = "home_base_url"
+        const val KEY_QUIET_ENABLED = "quiet_enabled"
+        const val KEY_QUIET_FROM = "quiet_from_hour"
+        const val KEY_QUIET_TO = "quiet_to_hour"
     }
 }

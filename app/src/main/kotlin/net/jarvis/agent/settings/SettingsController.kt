@@ -20,14 +20,32 @@ data class SettingsUiState(
     val serverTokenSaved: Boolean = false,
     val serverConfigured: Boolean = false,
     val statementUri: String? = null,
+    val syncEnabled: Boolean = false,
+    val syncIntervalMinutes: Int = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
+    /** Статус синхронизации и время последнего обмена: текст для экрана настроек. */
+    val syncStatus: String = "",
+    val homeBaseUrl: String = "",
+    val homeTokenSaved: Boolean = false,
+    val homeConfigured: Boolean = false,
+    val quietEnabled: Boolean = true,
+    val quietFromHour: Int = AppSettings.DEFAULT_QUIET_FROM_HOUR,
+    val quietToHour: Int = AppSettings.DEFAULT_QUIET_TO_HOUR,
     val tools: List<String> = emptyList(),
     val toolCount: Int = 0,
 )
 
 /**
+ * Что рассказать о синхронизации: включена или нет, что синхронизировано
+ * и когда был последний обмен. Приложение читает это у движка, тесты — у двойника.
+ */
+interface SyncStatusSource {
+    fun summary(): String
+}
+
+/**
  * Настройки приложения: голос и громкость синтеза, строгий режим подтверждений,
- * папка экспорта, шлюз LLM, сервер Jarvis и файл выписки. Всё, что меняется
- * на лету, применяется сразу и запоминается.
+ * папка экспорта, шлюз LLM, сервер Jarvis, файл выписки, синхронизация,
+ * умный дом и тихие часы. Всё, что меняется на лету, применяется сразу и запоминается.
  */
 class SettingsController(
     private val store: SettingsStore,
@@ -36,6 +54,10 @@ class SettingsController(
     private val registry: ToolRegistry,
     private val tokens: TokenStore? = null,
     private val serverTokens: TokenStore? = null,
+    private val homeTokens: TokenStore? = null,
+    private val syncStatus: SyncStatusSource? = null,
+    /** Что сделать после изменения включения или интервала: пересчитать фоновую работу. */
+    private val onSyncChanged: (() -> Unit)? = null,
 ) {
 
     fun state(): SettingsUiState {
@@ -51,6 +73,8 @@ class SettingsController(
         val tokenSaved = tokens?.token()?.isNotBlank() == true
         val serverTokenSaved = serverTokens?.token()?.isNotBlank() == true
         val serverBaseUrl = saved.serverBaseUrl.orEmpty()
+        val homeTokenSaved = homeTokens?.token()?.isNotBlank() == true
+        val homeBaseUrl = saved.homeBaseUrl.orEmpty()
         return SettingsUiState(
             voices = voice.voices(),
             selectedVoice = voice.selectedVoice() ?: saved.voice,
@@ -67,6 +91,15 @@ class SettingsController(
             serverTokenSaved = serverTokenSaved,
             serverConfigured = serverBaseUrl.isNotBlank() && serverTokenSaved,
             statementUri = saved.statementUri,
+            syncEnabled = saved.syncEnabled,
+            syncIntervalMinutes = saved.syncIntervalMinutes,
+            syncStatus = syncStatus?.summary().orEmpty(),
+            homeBaseUrl = homeBaseUrl,
+            homeTokenSaved = homeTokenSaved,
+            homeConfigured = homeBaseUrl.isNotBlank() && homeTokenSaved,
+            quietEnabled = saved.quietEnabled,
+            quietFromHour = saved.quietFromHour,
+            quietToHour = saved.quietToHour,
             tools = tools,
             toolCount = announced.size,
         )
@@ -128,6 +161,44 @@ class SettingsController(
 
     fun clearServerToken() {
         serverTokens?.clear()
+    }
+
+    /** Включение и выключение синхронизации: фоновый обмен смотрит на эту настройку. */
+    fun setSyncEnabled(enabled: Boolean) {
+        store.save(store.load().copy(syncEnabled = enabled))
+        onSyncChanged?.invoke()
+    }
+
+    /** Интервал фоновой синхронизации: меньше 15 минут WorkManager не примет. */
+    fun setSyncInterval(minutes: Int): Int {
+        val safe = minutes.coerceIn(
+            AppSettings.MIN_SYNC_INTERVAL_MINUTES,
+            AppSettings.MAX_SYNC_INTERVAL_MINUTES,
+        )
+        store.save(store.load().copy(syncIntervalMinutes = safe))
+        onSyncChanged?.invoke()
+        return safe
+    }
+
+    /** Адрес Home Assistant — в настройках, токен — в Keystore под своим ключом. */
+    fun saveHome(baseUrl: String, token: String) {
+        store.save(store.load().copy(homeBaseUrl = baseUrl.trim()))
+        if (token.isNotBlank()) homeTokens?.save(token.trim())
+    }
+
+    fun clearHomeToken() {
+        homeTokens?.clear()
+    }
+
+    /** Тихие часы: с какого и до какого часа проактивные уведомления не показываются. */
+    fun setQuietHours(enabled: Boolean, fromHour: Int, toHour: Int) {
+        store.save(
+            store.load().copy(
+                quietEnabled = enabled,
+                quietFromHour = fromHour.coerceIn(0, 23),
+                quietToHour = toHour.coerceIn(0, 23),
+            ),
+        )
     }
 
     fun statementUri(): String? = store.load().statementUri

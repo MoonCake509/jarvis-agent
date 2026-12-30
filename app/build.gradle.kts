@@ -12,8 +12,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0-block5"
+        versionCode = 6
+        versionName = "0.6.0-block6"
     }
 
     buildTypes {
@@ -54,6 +54,8 @@ dependencies {
     implementation(project(":llm"))
     implementation(project(":server-api"))
     implementation(project(":tools-server"))
+    implementation(project(":sync"))
+    implementation(project(":tools-home"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
@@ -65,6 +67,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

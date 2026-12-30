@@ -38,7 +38,7 @@ class InMemoryTokenStore(private var current: String? = null) : TokenStore {
 
 /**
  * Хранилище токена в Keystore. Имя настроек, ключ и alias передаются, чтобы
- * у шлюза LLM и сервера Jarvis были разные ключи шифрования.
+ * у шлюза LLM, сервера Jarvis и умного дома были разные ключи шифрования.
  */
 class KeystoreTokenStore(
     context: Context,
@@ -106,3 +106,7 @@ class KeystoreTokenStore(
 /** Токен сервера Jarvis: отдельный ключ Keystore, чтобы токены не путались. */
 fun serverTokenStore(context: Context): TokenStore =
     KeystoreTokenStore(context, "jarvis-secrets", "server_token", "jarvis-server-token")
+
+/** Токен Home Assistant: отдельный ключ Keystore. */
+fun homeTokenStore(context: Context): TokenStore =
+    KeystoreTokenStore(context, "jarvis-secrets", "home_token", "jarvis-home-token")
