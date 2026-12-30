@@ -53,6 +53,18 @@ class Agent(
 
     fun pendingConfirmation(): PendingConfirmation? = pending
 
+    /**
+     * Окно подтверждения закрылось по таймеру того, кто его держит
+     * (контроллер голоса). Возвращает null, если подтверждения уже нет
+     * или оно относится к другой фразе: ответ владельца пришёл раньше.
+     */
+    suspend fun expire(utteranceId: String, device: DeviceState = DeviceState()): AgentReply? {
+        val current = pending ?: return null
+        if (current.intent.utteranceId != utteranceId) return null
+        pending = null
+        return resolveTimeout(current, device)
+    }
+
     suspend fun handle(utterance: Utterance, device: DeviceState = DeviceState()): AgentReply {
         val now = clock.nowMillis()
         val current = pending
@@ -169,8 +181,9 @@ class Agent(
             )
         }
         if (!result.ok) {
-            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: ошибка", result.message, record)
-            return AgentReply.Failed(result.message)
+            val message = "Не получилось отменить: " + result.message
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: ошибка", message, record)
+            return AgentReply.Failed(message)
         }
         val verified = try {
             tool.verify(entry.inverse.args)
