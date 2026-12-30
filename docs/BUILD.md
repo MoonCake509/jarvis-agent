@@ -371,3 +371,110 @@ R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
 ```
 
 Факты о вызовах модели пишутся с тегом `Jarvis.llm`: только факт вызова и ошибка, без токена и без текстов запросов.
+
+## Блок 4: тесты, APK и установка
+
+Раздел описывает состояние после блока 4 (этап 3: навыки для чужих приложений, геозоны, файлы и остальные команды этапа 3). Разделы выше относятся к блокам 0, 1, 2 и 3.
+
+### Тесты
+
+```bat
+set JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.12.101-hotspot
+set ANDROID_HOME=R:\Android\sdk
+cd /d R:\jarvis-agent
+R:\Android\gradle\current\bin\gradle.bat test
+```
+
+Профильные задачи модулей, которые больше всего выросли в блоке 4 (каждая прогоняет debug и release):
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :tools-a11y:test
+R:\Android\gradle\current\bin\gradle.bat :tools-system:test
+R:\Android\gradle\current\bin\gradle.bat :app:test
+```
+
+Число тестов после блока 4 (`gradle.bat test`, падений 0):
+
+| Модуль | Разных тестов | Прогонов | Наборов |
+| --- | --- | --- | --- |
+| core | 132 | 264 | 10 |
+| nlu | 277 | 554 | 6 |
+| tools-local | 85 | 170 | 3 |
+| tools-system | 253 | 506 | 7 |
+| tools-a11y | 240 | 480 | 20 |
+| voice | 9 | 18 | 1 |
+| llm | 43 | 86 | 3 |
+| telegram | 49 | 98 | 2 |
+| app | 152 | 304 | 8 |
+| Итого | 1240 | 2480 | 60 |
+
+Каждый тест выполняется дважды — в debug и release, поэтому 2480 прогонов — это 1240 разных тестов в 60 наборах (120 файлов отчётов). Отчёты: `build\reports\tests`, XML — в `build\test-results`.
+
+### APK блока 4
+
+```bat
+R:\Android\gradle\current\bin\gradle.bat :app:assembleDebug
+```
+
+| Что | Значение |
+| --- | --- |
+| Путь | R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk |
+| Размер | 24 792 454 байт |
+| SHA-256 | 397EE5126C9A14DB44DE320E2B13AA8491E2058E09283A01EC46C41C77793C38 |
+| applicationId | net.jarvis.agent |
+| versionCode / versionName | 4 / 0.4.0-block4 |
+| minSdk / targetSdk | 30 / 35 |
+
+Приложение multi-dex: 17 файлов `classes*.dex`. Новые внешние зависимости в блоке 4 не добавлялись: геозоны сделаны на платформенном `LocationManager`, FunctionGemma не подключена (ADR-053). Проверка артефакта:
+
+```bat
+R:\Android\sdk\build-tools\35.0.0\aapt2.exe dump badging R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\build-tools\35.0.0\aapt2.exe dump permissions R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+powershell -NoProfile -Command "(Get-FileHash 'R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk' -Algorithm SHA256).Hash"
+```
+
+В badging видны `versionCode='4'`, `versionName='0.4.0-block4'`, `android.permission.ACCESS_BACKGROUND_LOCATION`, `android.permission.READ_CALL_LOG` и `android.permission.READ_MEDIA_IMAGES`.
+
+### Установка на телефон
+
+Телефон по USB с включённой отладкой. В блоке 4 устройство не подключалось, `adb devices` пуст, поэтому установка, запуск и навыки на реальных экранах не проверены.
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe devices
+R:\Android\sdk\platform-tools\adb.exe install -r R:\jarvis-agent\app\build\outputs\apk\debug\app-debug.apk
+R:\Android\sdk\platform-tools\adb.exe shell am start -n net.jarvis.agent/.MainActivity
+```
+
+Что включается руками (не проверено на устройстве):
+
+```bat
+:: геозоны — точная геолокация и геолокация в фоне
+adb shell pm grant net.jarvis.agent android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant net.jarvis.agent android.permission.ACCESS_BACKGROUND_LOCATION
+
+:: неизвестные звонящие — журнал звонков и контакты
+adb shell pm grant net.jarvis.agent android.permission.READ_CALL_LOG
+adb shell pm grant net.jarvis.agent android.permission.READ_CONTACTS
+
+:: фото — чтение медиатеки
+adb shell pm grant net.jarvis.agent android.permission.READ_MEDIA_IMAGES
+
+:: уведомление геозоны
+adb shell pm grant net.jarvis.agent android.permission.POST_NOTIFICATIONS
+
+:: загрузки на Android 13 и новее — без этого файловые команды честно отказывают
+adb shell appops set net.jarvis.agent MANAGE_EXTERNAL_STORAGE allow
+```
+
+- Служба доступности: без неё навыки и чтение экрана отвечают «Служба доступности не включена». Включается так же, как описано выше.
+- Навыки: идентификаторы и подписи шагов взяты из типичной вёрстки приложений. Если экран другой, навык откажет на первом несовпавшем шаге и назовёт запасной выход; подбирать идентификаторы нужно на телефоне.
+- Заказы: настроен только сценарий такси, агент доводит до экрана оплаты; остальные виды заказа отвечают «не настроено» (ADR-048).
+- Telegram: клиент не подключён, команды отвечают «Telegram не подключён» (ADR-036); снимок экрана и сжатое фото не отправляются.
+- Всё, что включалось в блоках 1–3 (доступ к уведомлениям, Shizuku, папка экспорта, запись экрана, шлюз LLM), включается так же, как описано выше.
+
+Диагностика на устройстве — logcat с префиксом тега `Jarvis.`:
+
+```bat
+R:\Android\sdk\platform-tools\adb.exe logcat -v brief | findstr /C:"Jarvis."
+```
