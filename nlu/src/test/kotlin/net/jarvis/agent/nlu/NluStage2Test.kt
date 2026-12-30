@@ -79,31 +79,6 @@ class NluStage2Test {
         assertEquals("буду в 8", text(c, "text"))
     }
 
-    @Test
-    fun sendToChannelIsNotRecognized() {
-        notUnderstood("Отправь сообщение в канал")
-    }
-
-    @Test
-    fun sendFileIsNotRecognized() {
-        notUnderstood("Отправь файл в чат")
-    }
-
-    @Test
-    fun sendVoiceIsNotRecognized() {
-        notUnderstood("Отправь голосовое сообщение")
-    }
-
-    @Test
-    fun whatsappIsNotRecognized() {
-        notUnderstood("Отправь сообщение в WhatsApp Елене: привет")
-    }
-
-    @Test
-    fun whatsappReplyIsNotRecognized() {
-        notUnderstood("Ответь на последнее сообщение в WhatsApp")
-    }
-
     // --- Telegram: ответ ---
 
     @Test
@@ -391,11 +366,6 @@ class NluStage2Test {
     @Test
     fun translateMoney() {
         assertEquals("llm.ask", command("Переведи 100 долларов в рубли").toolId)
-    }
-
-    @Test
-    fun translateScreenTextIsNotRecognized() {
-        notUnderstood("Переведи текст с экрана")
     }
 
     @Test

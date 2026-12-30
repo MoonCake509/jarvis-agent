@@ -32,6 +32,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "пауза", "следующий", "предыдущий", "дальше", "назад", "маршрут", "погода",
         "музыка", "музыку", "кто", "какое",
         "отправь", "напиши", "перешли", "закрепи", "отметь", "отзови", "забудь", "отвечай",
+        "запомни", "запомнить",
         "прочитать", "объясни", "переведи", "дай", "проверь", "рецепт", "курс", "как",
         "банкомат", "часовой", "подключенные", "устройства", "сеанс", "sms", "смс",
     )
@@ -103,6 +104,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: Stage2Commands.match(ctx)
             ?: TelegramCommands.match(ctx)
             ?: ScreenCommands.match(ctx)
+            ?: Stage3Commands.match(ctx)
             ?: SystemCommands.match(ctx)
             ?: CalcCommands.match(ctx)
             ?: matchAlarm(ctx)

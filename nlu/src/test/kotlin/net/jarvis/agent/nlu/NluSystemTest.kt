@@ -387,9 +387,10 @@ class NluSystemTest {
     }
 
     @Test
-    fun eitherWayUnknownTargetIsNotUnderstood() {
-        assertTrue(nlu.parse("Включи или выключи режим сна") is ParseResult.NotUnderstood)
-        assertTrue(nlu.parse("Включи или выключи режим «Работа»") is ParseResult.NotUnderstood)
+    fun eitherWayModesAskDirection() {
+        assertTrue(nlu.parse("Включи или выключи режим сна") is ParseResult.NeedsClarification)
+        assertTrue(nlu.parse("Включи или выключи режим «Работа»") is ParseResult.NeedsClarification)
+        assertTrue(nlu.parse("Включи или выключи режим турбо") is ParseResult.NotUnderstood)
     }
 
     @Test
@@ -401,9 +402,9 @@ class NluSystemTest {
     // --- фразы других этапов: не выдумываем действие ---
 
     @Test
-    fun batteryRuleIgnoresStationsAndAppUsage() {
+    fun batteryRuleIgnoresStationsAndRoutesAppUsage() {
         assertTrue(nlu.parse("Найди зарядную станцию") is ParseResult.NotUnderstood)
-        assertTrue(nlu.parse("Покажи, какие приложения тратят батарею") is ParseResult.NotUnderstood)
+        assertEquals("skill.battery_usage", command("Покажи, какие приложения тратят батарею").toolId)
         assertEquals("battery.status", command("Сколько заряда осталось").toolId)
         assertEquals("battery.status", command("Какой заряд").toolId)
         assertEquals("battery.status", command("Заряд батареи").toolId)
