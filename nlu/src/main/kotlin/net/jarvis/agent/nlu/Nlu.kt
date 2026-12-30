@@ -99,6 +99,8 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: matchMeta(ctx)
             ?: AgentCommands.match(ctx)
             ?: matchCancel(ctx)
+            ?: Stage5Commands.match(ctx)
+            ?: CleanupCommands.match(ctx)
             ?: Stage4Commands.match(ctx)
             ?: TaskCommands.match(ctx)
             ?: ListCommands.match(ctx)

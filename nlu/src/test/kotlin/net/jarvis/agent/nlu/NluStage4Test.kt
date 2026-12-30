@@ -636,7 +636,12 @@ class NluStage4Test {
     }
 
     @Test
-    fun languageWorkoutStaysNotUnderstood() {
-        assertTrue(nlu.parse("Запусти тренировку языка на 10 минут") is ParseResult.NotUnderstood)
+    fun languageWorkoutGoesToHonestRefusal() {
+        // Блок 6: строка каталога разбирается в инструмент с честным отказом,
+        // а не в запись тренировки и не в открытие приложения.
+        val c = command("Запусти тренировку языка на 10 минут")
+
+        assertEquals("learning.train", c.toolId)
+        assertEquals(10L, number(c, "minutes"))
     }
 }

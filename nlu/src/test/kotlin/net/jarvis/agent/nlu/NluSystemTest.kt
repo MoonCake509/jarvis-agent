@@ -403,7 +403,8 @@ class NluSystemTest {
 
     @Test
     fun batteryRuleIgnoresStationsAndRoutesAppUsage() {
-        assertTrue(nlu.parse("Найди зарядную станцию") is ParseResult.NotUnderstood)
+        // Блок 6: зарядная станция — точка рядом, а не заряд батареи.
+        assertEquals("places.nearby", command("Найди зарядную станцию").toolId)
         assertEquals("skill.battery_usage", command("Покажи, какие приложения тратят батарею").toolId)
         assertEquals("battery.status", command("Сколько заряда осталось").toolId)
         assertEquals("battery.status", command("Какой заряд").toolId)
@@ -412,8 +413,9 @@ class NluSystemTest {
 
     @Test
     fun appOpenIgnoresTargetWithDuration() {
-        assertTrue(nlu.parse("Запусти тренировку языка на 10 минут") is ParseResult.NotUnderstood)
-        assertTrue(nlu.parse("Запусти тренировку языка на десять минут") is ParseResult.NotUnderstood)
+        // Блок 6: тренировка языка — инструмент с честным отказом, а не приложение.
+        assertEquals("learning.train", command("Запусти тренировку языка на 10 минут").toolId)
+        assertEquals("learning.train", command("Запусти тренировку языка на десять минут").toolId)
         assertEquals("app.open", command("Открой приложение Телеграм").toolId)
         assertEquals("timer.create", command("Запусти таймер на 15 минут").toolId)
     }
