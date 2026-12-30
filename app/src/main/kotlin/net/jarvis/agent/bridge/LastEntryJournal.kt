@@ -22,5 +22,11 @@ class LastEntryJournal(private val inner: Journal) : Journal {
 
     override suspend fun size(): Int = inner.size()
 
+    override suspend fun forgetLast(exceptUtteranceId: String?): List<JournalEntry> {
+        val removed = inner.forgetLast(exceptUtteranceId)
+        if (removed.isNotEmpty()) last = inner.recent(1).firstOrNull()
+        return removed
+    }
+
     fun lastEntry(): JournalEntry? = last
 }

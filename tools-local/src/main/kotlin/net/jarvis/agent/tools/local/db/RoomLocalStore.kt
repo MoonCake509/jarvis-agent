@@ -221,19 +221,26 @@ class RoomJournal(private val dao: JarvisDao) : Journal {
         return entry.copy(id = id)
     }
 
-    override suspend fun recent(limit: Int): List<JournalEntry> = dao.recentJournal(limit).map {
-        JournalEntry(
-            id = it.id,
-            timestampMillis = it.timestampMillis,
-            utteranceId = it.utteranceId,
-            phrase = it.phrase,
-            parse = it.parse,
-            confidence = it.confidence,
-            level = it.level,
-            decision = it.decision,
-            result = it.result,
-        )
-    }
+    override suspend fun recent(limit: Int): List<JournalEntry> = dao.recentJournal(limit).map { it.toEntry() }
 
     override suspend fun size(): Int = dao.journalSize()
+
+    override suspend fun forgetLast(exceptUtteranceId: String?): List<JournalEntry> {
+        val last = dao.lastForeignJournal(exceptUtteranceId) ?: return emptyList()
+        val removed = dao.journalByUtterance(last.utteranceId).map { it.toEntry() }
+        dao.deleteJournalByUtterance(last.utteranceId)
+        return removed
+    }
 }
+
+private fun JournalEntity.toEntry() = JournalEntry(
+    id = id,
+    timestampMillis = timestampMillis,
+    utteranceId = utteranceId,
+    phrase = phrase,
+    parse = parse,
+    confidence = confidence,
+    level = level,
+    decision = decision,
+    result = result,
+)

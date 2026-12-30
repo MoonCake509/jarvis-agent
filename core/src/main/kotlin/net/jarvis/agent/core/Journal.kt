@@ -19,6 +19,14 @@ interface Journal {
     suspend fun recent(limit: Int): List<JournalEntry>
 
     suspend fun size(): Int
+
+    /**
+     * «Забудь это»: удаляет все записи самой последней чужой фразы и
+     * возвращает их, новые первыми. Записи текущей фразы (exceptUtteranceId)
+     * не трогаются: их журнал пишет вокруг вызова инструмента. Пустой список —
+     * забывать нечего.
+     */
+    suspend fun forgetLast(exceptUtteranceId: String? = null): List<JournalEntry>
 }
 
 class InMemoryJournal : Journal {
@@ -35,4 +43,11 @@ class InMemoryJournal : Journal {
     override suspend fun recent(limit: Int): List<JournalEntry> = entries.asReversed().take(limit)
 
     override suspend fun size(): Int = entries.size
+
+    override suspend fun forgetLast(exceptUtteranceId: String?): List<JournalEntry> {
+        val target = entries.lastOrNull { it.utteranceId != exceptUtteranceId } ?: return emptyList()
+        val removed = entries.filter { it.utteranceId == target.utteranceId }.asReversed()
+        entries.removeAll { it.utteranceId == target.utteranceId }
+        return removed
+    }
 }

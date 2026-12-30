@@ -121,4 +121,13 @@ interface JarvisDao {
 
     @Query("SELECT COUNT(*) FROM journal")
     suspend fun journalSize(): Int
+
+    @Query("SELECT * FROM journal WHERE (:except IS NULL OR utteranceId != :except) ORDER BY id DESC LIMIT 1")
+    suspend fun lastForeignJournal(except: String?): JournalEntity?
+
+    @Query("SELECT * FROM journal WHERE utteranceId = :utteranceId ORDER BY id DESC")
+    suspend fun journalByUtterance(utteranceId: String): List<JournalEntity>
+
+    @Query("DELETE FROM journal WHERE utteranceId = :utteranceId")
+    suspend fun deleteJournalByUtterance(utteranceId: String): Int
 }
