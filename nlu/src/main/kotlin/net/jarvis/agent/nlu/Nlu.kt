@@ -35,6 +35,8 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "запомни", "запомнить",
         "прочитать", "объясни", "переведи", "дай", "проверь", "рецепт", "курс", "как",
         "банкомат", "часовой", "подключенные", "устройства", "сеанс", "sms", "смс",
+        "импортируй", "суммируй", "забронируй", "собери", "синхронизируй", "сравни",
+        "превысил", "купи", "скачай", "рассчитай", "когда",
     )
 
     private val alarmDisable = Regex("^(?:отключи|выключи|убери|отмени|сними)\\s+(?:все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
@@ -97,6 +99,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: matchMeta(ctx)
             ?: AgentCommands.match(ctx)
             ?: matchCancel(ctx)
+            ?: Stage4Commands.match(ctx)
             ?: TaskCommands.match(ctx)
             ?: ListCommands.match(ctx)
             ?: NoteExtraCommands.match(ctx)

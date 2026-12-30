@@ -399,8 +399,9 @@ class NluStage2Test {
     }
 
     @Test
-    fun caloriesInMyBreakfastIsNotRecognized() {
-        notUnderstood("Сколько калорий в моём завтраке")
+    fun caloriesInMyBreakfastGoesToServer() {
+        // Этап 4: завтрак владельца — это журнал питания на сервере, а не вопрос модели.
+        assertEquals("health.meals", command("Сколько калорий в моём завтраке").toolId)
     }
 
     @Test

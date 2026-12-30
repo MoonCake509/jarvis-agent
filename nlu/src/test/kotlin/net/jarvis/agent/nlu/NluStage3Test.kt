@@ -317,8 +317,12 @@ class NluStage3Test {
     }
 
     @Test
-    fun sendDocumentToTelegram() {
-        assertEquals("telegram.send_file", command("Отправь документ в Telegram").toolId)
+    fun sendNamedDocumentToTelegram() {
+        // Этап 4 забрал «отправь документ в Telegram»; конкретный файл по-прежнему отправляет файловый инструмент.
+        val c = command("Отправь документ договор в Telegram")
+
+        assertEquals("telegram.send_file", c.toolId)
+        assertEquals("договор", text(c, "name"))
     }
 
     @Test
