@@ -152,8 +152,8 @@ class CalendarAddTool(private val calendar: CalendarProvider) : Tool {
 }
 
 /**
- * «Перенеси встречу с Гордоном на 9:30». Уровень 2: перенос может уйти
- * уведомлением участникам, а участников агент не видит.
+ * «Перенеси встречу с Гордоном на 9:30». Уровень 3: перенос уходит уведомлением
+ * участникам, а участников агент не видит — поэтому всегда ждёт «да».
  */
 class CalendarMoveTool(private val calendar: CalendarProvider) : Tool {
 
@@ -168,7 +168,7 @@ class CalendarMoveTool(private val calendar: CalendarProvider) : Tool {
             ArgField("startMillis", ArgType.NUMBER),
             ArgField("endMillis", ArgType.NUMBER, required = false),
         ),
-        level = { _, _ -> 2 },
+        level = { _, _ -> 3 },
         offline = true,
         allowedWhenLocked = false,
         inverse = null,

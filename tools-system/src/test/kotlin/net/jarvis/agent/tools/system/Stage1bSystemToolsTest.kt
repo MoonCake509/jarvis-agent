@@ -1244,14 +1244,14 @@ class Stage1bSystemToolsTest {
     }
 
     @Test
-    fun calendarMoveIsLevelTwoAndVerifies() {
+    fun calendarMoveIsLevelThreeAndVerifies() {
         runBlocking {
             val calendar = FakeCalendar()
             calendar.events += CalendarEvent(1L, "Созвон с Гордоном", nowMillis + hour, nowMillis + 2 * hour)
             val tool = CalendarMoveTool(calendar)
             val args = argsOf("selector" to text("гордон"), "startMillis" to number(nowMillis + 5 * hour))
 
-            assertEquals(2, tool.spec.level(args, DeviceState()))
+            assertEquals(3, tool.spec.level(args, DeviceState()))
 
             val result = tool.execute(args, "u1")
 
