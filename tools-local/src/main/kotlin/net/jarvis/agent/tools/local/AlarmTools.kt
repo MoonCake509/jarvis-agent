@@ -297,35 +297,75 @@ class AlarmEnableTool(
     }
 }
 
-/** Удаление будильника: уровень 3, используется как обратное действие для создания. */
+/**
+ * Удаление будильника: уровень 3, необратимое действие. Вызывается голосом
+ * («Удали будильник на 8:25», «Удали все будильники») и как обратное действие
+ * для создания (по id). Если будильников несколько и время не названо — уточнение.
+ */
 class AlarmRemoveTool(
     private val store: LocalStore,
     private val scheduler: AlarmScheduler,
-) : Tool {
+) : Tool, Clarifiable {
 
     override val spec = ToolSpec(
         id = "alarm.remove",
         title = "удалить будильник",
         category = ToolCategory.TIME,
-        args = ArgsSchema.of(ArgField("id", ArgType.NUMBER)),
+        args = ArgsSchema.of(
+            ArgField("id", ArgType.NUMBER, required = false),
+            ArgField("hour", ArgType.NUMBER, required = false),
+            ArgField("minute", ArgType.NUMBER, required = false),
+            ArgField("all", ArgType.FLAG, required = false),
+        ),
         level = { _, _ -> 3 },
         offline = true,
         allowedWhenLocked = true,
         inverse = null,
     )
 
-    override fun describe(args: Args): String = "удалить будильник"
-
-    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
-        val id = args.number("id") ?: return ToolResult(ok = false, message = "Не понял, какой будильник удалить.")
-        val alarm = store.alarm(id) ?: return ToolResult(ok = false, message = "Такого будильника нет.")
-        store.removeAlarm(id)
-        scheduler.cancelAlarm(id)
-        return ToolResult(ok = true, message = "Будильник на " + TimeFormat.time(alarm.hour, alarm.minute) + " удалён.")
+    override fun describe(args: Args): String {
+        val hour = args.number("hour")?.toInt()
+        val minute = args.number("minute")?.toInt()
+        return when {
+            args.flag("all") == true -> "удалить все будильники"
+            hour != null && minute != null -> "удалить будильник на " + TimeFormat.time(hour, minute)
+            else -> "удалить будильник"
+        }
     }
 
-    override suspend fun verify(args: Args): Boolean {
-        val id = args.number("id") ?: return false
-        return store.alarm(id) == null
+    override suspend fun clarify(args: Args): Clarification? {
+        if (args.has("id") || args.flag("all") == true) return null
+        val targets = resolve(args)
+        if (targets.size <= 1) return null
+        val options = targets.map { TimeFormat.time(it.hour, it.minute) }
+        return Clarification("Какой будильник удалить? Подходят: " + options.joinToString(", ") + ".", options)
+    }
+
+    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
+        val targets = resolve(args)
+        if (targets.isEmpty()) return ToolResult(ok = true, message = "Подходящих будильников нет.")
+        for (alarm in targets) {
+            store.removeAlarm(alarm.id)
+            scheduler.cancelAlarm(alarm.id)
+        }
+        val message = if (targets.size == 1) {
+            "Будильник на " + TimeFormat.time(targets[0].hour, targets[0].minute) + " удалён."
+        } else {
+            "Удалил будильников: " + targets.size + "."
+        }
+        return ToolResult(ok = true, message = message, data = mapOf("count" to targets.size.toString()))
+    }
+
+    override suspend fun verify(args: Args): Boolean = resolve(args).isEmpty()
+
+    private suspend fun resolve(args: Args): List<Alarm> {
+        val id = args.number("id")
+        if (id != null) return listOfNotNull(store.alarm(id))
+        val all = store.alarms().sortedWith(compareBy({ it.hour }, { it.minute }))
+        if (args.flag("all") == true) return all
+        val hour = args.number("hour")?.toInt()
+        val minute = args.number("minute")?.toInt()
+        if (hour != null && minute != null) return all.filter { it.hour == hour && it.minute == minute }
+        return all
     }
 }

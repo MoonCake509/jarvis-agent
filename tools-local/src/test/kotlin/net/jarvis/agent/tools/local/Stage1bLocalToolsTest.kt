@@ -547,13 +547,20 @@ class Stage1bLocalToolsTest {
     }
 
     @Test
-    fun reminderSnoozeLevelDependsOnScope() {
+    fun reminderSnoozeIsAlwaysLevelOne() {
         val tool = ReminderSnoozeTool(InMemoryLocalStore(), TestScheduler())
         assertEquals(1, tool.spec.level(argsOf("minutes" to ArgValue.Number(60L)), DeviceState()))
         assertEquals(
-            2,
+            1,
             tool.spec.level(
                 argsOf("minutes" to ArgValue.Number(60L), "all" to ArgValue.Flag(true)),
+                DeviceState(),
+            ),
+        )
+        assertEquals(
+            1,
+            tool.spec.level(
+                argsOf("minutes" to ArgValue.Number(-60L), "ids" to ArgValue.TextList(listOf("1"))),
                 DeviceState(),
             ),
         )

@@ -212,6 +212,54 @@ class LocalToolsTest {
     }
 
     @Test
+    fun alarmRemoveByTimeDeletesOne() {
+        runBlocking {
+            store.addAlarm(Alarm(hour = 7, minute = 0))
+            store.addAlarm(Alarm(hour = 8, minute = 25))
+            val tool = AlarmRemoveTool(store, scheduler)
+            val args = alarmArgs(8, 25)
+
+            val result = tool.execute(args, "u1")
+
+            assertTrue(result.ok)
+            assertEquals(1, store.alarms().size)
+            assertEquals(7, store.alarms().single().hour)
+            assertTrue(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun alarmRemoveAllDeletesEveryAlarm() {
+        runBlocking {
+            store.addAlarm(Alarm(hour = 7, minute = 0))
+            store.addAlarm(Alarm(hour = 8, minute = 25))
+            val tool = AlarmRemoveTool(store, scheduler)
+            val args = Args.of("all" to ArgValue.Flag(true))
+
+            val result = tool.execute(args, "u1")
+
+            assertTrue(result.ok)
+            assertEquals(0, store.alarms().size)
+            assertTrue(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun alarmRemoveWithoutSelectorAsksWhich() {
+        runBlocking {
+            store.addAlarm(Alarm(hour = 7, minute = 0))
+            store.addAlarm(Alarm(hour = 8, minute = 25))
+            val tool = AlarmRemoveTool(store, scheduler)
+
+            val clarification = tool.clarify(Args.EMPTY)
+
+            assertNotNull(clarification)
+            assertTrue(clarification!!.options.contains("7:00"))
+            assertTrue(clarification.options.contains("8:25"))
+        }
+    }
+
+    @Test
     fun timerCreateSchedules() {
         runBlocking {
             val tool = TimerCreateTool(store, scheduler, clock)

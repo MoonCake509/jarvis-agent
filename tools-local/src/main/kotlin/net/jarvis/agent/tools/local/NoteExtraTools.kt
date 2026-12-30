@@ -162,7 +162,10 @@ class NoteAppendTool(private val store: LocalStore) : Tool, Clarifiable {
     private fun shorten(text: String): String = if (text.length <= 60) text else text.take(57) + "..."
 }
 
-/** Обратное действие для дополнения заметки: вернуть прежний текст. */
+/**
+ * Обратное действие для дополнения заметки: вернуть прежний текст.
+ * Голосом не вызывается: в «что ты умеешь» не показывается.
+ */
 class NoteRestoreTool(private val store: LocalStore) : Tool {
 
     override val spec = ToolSpec(
@@ -177,6 +180,7 @@ class NoteRestoreTool(private val store: LocalStore) : Tool {
         inverse = null,
         title = "вернуть текст заметки",
         category = ToolCategory.NOTES,
+        announced = false,
     )
 
     override fun describe(args: Args): String = "вернуть текст заметки"

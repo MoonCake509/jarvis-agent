@@ -11,7 +11,10 @@ import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 
-/** «Отложи все напоминания на час». */
+/**
+ * «Отложи все напоминания на час». Уровень 1: действие локальное и обратимое,
+ * каталог (spec-commands §1) подтверждения не требует.
+ */
 class ReminderSnoozeTool(
     private val store: LocalStore,
     private val scheduler: AlarmScheduler,
@@ -27,7 +30,7 @@ class ReminderSnoozeTool(
             ArgField("ids", ArgType.TEXT_LIST, required = false),
             ArgField("all", ArgType.FLAG, required = false),
         ),
-        level = { args, _ -> if (args.flag("all") == true || args.has("ids")) 2 else 1 },
+        level = { _, _ -> 1 },
         offline = true,
         allowedWhenLocked = false,
         inverse = "reminder.snooze",

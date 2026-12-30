@@ -174,7 +174,7 @@ class ListCreateTool(private val store: LocalStore) : Tool {
     }
 }
 
-/** Обратное действие для добавления пункта. */
+/** Обратное действие для добавления пункта. Голосом не вызывается: в «что ты умеешь» не показывается. */
 class ListRemoveTool(private val store: LocalStore) : Tool {
 
     override val spec = ToolSpec(
@@ -186,6 +186,7 @@ class ListRemoveTool(private val store: LocalStore) : Tool {
         inverse = null,
         title = "убрать пункт из списка",
         category = ToolCategory.NOTES,
+        announced = false,
     )
 
     override fun describe(args: Args): String = "убрать пункт из списка"
