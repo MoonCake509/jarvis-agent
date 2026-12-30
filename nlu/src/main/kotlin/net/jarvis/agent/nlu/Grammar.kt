@@ -8,7 +8,13 @@ import java.time.ZoneId
  * уверенность (минимум из уверенности разбора и распознавания) и «сейчас».
  * Общий для всех групп команд, поэтому лежит отдельно от Nlu.
  */
-class Ctx(val text: String, val confidence: Double, val now: LocalDateTime) {
+class Ctx(
+    val text: String,
+    val confidence: Double,
+    val now: LocalDateTime,
+    /** Фраза владельца как есть: со знаками и регистром. Нужна справочным вопросам модели. */
+    val raw: String = text,
+) {
 
     val tokens: List<String> = text.split(" ").filter { it.isNotBlank() }
 

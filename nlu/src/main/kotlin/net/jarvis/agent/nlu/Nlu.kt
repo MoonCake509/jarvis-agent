@@ -31,6 +31,9 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "где", "который", "будет", "сфотографируй", "сфоткай", "вернись",
         "пауза", "следующий", "предыдущий", "дальше", "назад", "маршрут", "погода",
         "музыка", "музыку", "кто", "какое",
+        "отправь", "напиши", "перешли", "закрепи", "отметь", "отзови", "забудь", "отвечай",
+        "прочитать", "объясни", "переведи", "дай", "проверь", "рецепт", "курс", "как",
+        "банкомат", "часовой", "подключенные", "устройства", "сеанс", "sms", "смс",
     )
 
     private val alarmDisable = Regex("^(?:отключи|выключи|убери|отмени|сними)\\s+(?:все\\s+)?будильник(?:и|ов|а)?(?:\\s|$)(.*)$")
@@ -88,7 +91,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             text = fixed
             parseConfidence -= 0.15
         }
-        val ctx = Ctx(text, minOf(parseConfidence, asrConfidence), now())
+        val ctx = Ctx(text, minOf(parseConfidence, asrConfidence), now(), raw)
         return matchAnswer(ctx)
             ?: matchMeta(ctx)
             ?: AgentCommands.match(ctx)
@@ -97,6 +100,8 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: ListCommands.match(ctx)
             ?: NoteExtraCommands.match(ctx)
             ?: ReminderCommands.match(ctx)
+            ?: Stage2Commands.match(ctx)
+            ?: TelegramCommands.match(ctx)
             ?: ScreenCommands.match(ctx)
             ?: SystemCommands.match(ctx)
             ?: CalcCommands.match(ctx)
@@ -114,6 +119,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: matchBrightness(ctx)
             ?: matchRotation(ctx)
             ?: matchBattery(ctx)
+            ?: LlmCommands.match(ctx)
             ?: ParseResult.NotUnderstood(raw, ctx.confidence)
     }
 
