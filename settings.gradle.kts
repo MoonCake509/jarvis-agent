@@ -1,0 +1,28 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "jarvis-agent"
+
+// Модули из spec §5
+include(":app")
+include(":voice")
+include(":nlu")
+include(":core")
+include(":tools-local")
+include(":tools-system")
+include(":tools-a11y")
+include(":telegram")
+include(":llm")
