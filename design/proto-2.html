@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Джарвис — вариант 2 «Сводка»</title>
+<style>
+:root{
+  --bg:#0B0D10;
+  --surface:#14171C;
+  --hairline:#22272E;
+  --text-1:#E8EAED;
+  --text-2:#A2A8AF;
+  --text-3:#7C838B;
+  --accent:#E8B15A;
+  --radius-control:10px;
+  --radius-card:14px;
+  --radius-panel:18px;
+  --ease:cubic-bezier(0.23,1,0.32,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  color:var(--text-1);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:15px;
+  line-height:1.4;
+  -webkit-font-smoothing:antialiased;
+}
+.frame{width:390px;height:844px;position:relative;overflow:hidden;background:var(--bg)}
+@media (min-width:900px){
+  body{background:#050607;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .frame{border-radius:36px;box-shadow:0 0 0 1px var(--hairline)}
+}
+.statusbar{
+  height:44px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;
+  font-size:13px;color:var(--text-3);font-variant-numeric:tabular-nums;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.more{
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 4px;
+  font-size:13px;color:var(--text-3);
+  transition:color 150ms ease-out;
+}
+.more:hover{color:var(--text-2)}
+.details{list-style:none;margin-top:8px;display:grid;gap:8px}
+.details li{font-size:15px;color:var(--text-2);padding-left:12px;border-left:1px solid var(--hairline)}
+
+.screen{height:800px;padding:32px 24px 40px;display:flex;flex-direction:column}
+.meta{font-size:13px;color:var(--text-3)}
+.editorial{
+  margin-top:20px;
+  font-family:Georgia,"Times New Roman","Noto Serif",serif;
+  font-size:22px;line-height:1.45;color:var(--text-1);font-weight:400;
+}
+.more{margin-top:20px}
+.dock{margin-top:auto}
+.bar{
+  width:100%;height:56px;border-radius:var(--radius-card);background:var(--surface);
+  display:flex;align-items:center;gap:12px;padding:0 16px;
+  color:var(--text-2);font-size:15px;
+  transition:background-color 150ms ease-out,color 150ms ease-out;
+}
+.bar:hover{color:var(--text-1)}
+.sheet{
+  position:absolute;left:0;right:0;bottom:0;height:232px;
+  background:var(--surface);border-top:1px solid var(--hairline);
+  border-radius:var(--radius-panel) var(--radius-panel) 0 0;
+  padding:12px 24px 32px;display:flex;flex-direction:column;
+  transform:translateY(100%);transition:transform 220ms var(--ease);
+}
+body[data-state="listening"] .sheet{transform:translateY(0)}
+.grabber{width:36px;height:4px;border-radius:2px;background:var(--hairline);margin:0 auto}
+.sheet-title{margin-top:20px;font-size:13px;color:var(--text-3)}
+.wave{margin-top:16px;display:flex;align-items:center;gap:4px;height:32px}
+.wave span{width:3px;height:32px;border-radius:2px;background:var(--accent);transform:scaleY(0.15);transform-origin:center}
+body[data-state="listening"] .wave span{animation:wave 900ms var(--ease) infinite}
+body[data-state="listening"] .wave span:nth-child(2){animation-delay:120ms}
+body[data-state="listening"] .wave span:nth-child(3){animation-delay:240ms}
+body[data-state="listening"] .wave span:nth-child(4){animation-delay:360ms}
+body[data-state="listening"] .wave span:nth-child(5){animation-delay:480ms}
+@keyframes wave{
+  0%{transform:scaleY(0.15)}
+  50%{transform:scaleY(1)}
+  100%{transform:scaleY(0.15)}
+}
+.sheet-text{margin-top:16px;font-size:17px;color:var(--text-1);min-height:24px}
+.sheet-actions{margin-top:auto;display:flex;justify-content:space-between;align-items:center}
+.cancel{height:32px;padding:0 12px;border-radius:var(--radius-control);font-size:13px;color:var(--text-2)}
+.sheet .undo{height:32px;padding:0 12px;border-radius:var(--radius-control);background:var(--bg);font-size:13px;color:var(--text-1)}
+@media (prefers-reduced-motion:reduce){
+  .sheet{transition:none}
+  body[data-state="listening"] .wave span{animation:none;transform:scaleY(0.6)}
+}
+[hidden]{display:none}
+</style>
+</head>
+<body data-state="idle">
+<div class="frame">
+  <div class="statusbar"><span>9:41</span><span>64%</span></div>
+  <main class="screen">
+    <p class="meta">Среда, 30 декабря</p>
+    <p class="editorial">Сегодня три встречи. Первая в 10:00 — планёрка, последняя закончится в 18:30. Заряд 64%, до вечера хватит.</p>
+    <button class="more" id="more" aria-expanded="false" aria-controls="details">Показать ещё</button>
+    <ul class="details" id="details" hidden>
+      <li>Планёрка — 10:00, переговорная 3</li>
+      <li>Созвон с подрядчиком — 13:30</li>
+      <li>Тренировка — 18:30</li>
+    </ul>
+
+    <div class="dock">
+      <button class="bar" id="bar" aria-label="Скажи, что нужно">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0"></path>
+          <path d="M12 18v3"></path>
+        </svg>
+        <span id="barText">Скажи, что нужно</span>
+      </button>
+    </div>
+
+    <div class="sheet" id="sheet" aria-hidden="true">
+      <span class="grabber" aria-hidden="true"></span>
+      <p class="sheet-title">Слушаю</p>
+      <div class="wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      <p class="sheet-text" id="sheetText"></p>
+      <div class="sheet-actions">
+        <button class="cancel" id="cancel">Отмена</button>
+        <button class="undo" id="undo" hidden>Отменить</button>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+var bar = document.getElementById('bar');
+var barText = document.getElementById('barText');
+var sheet = document.getElementById('sheet');
+var sheetText = document.getElementById('sheetText');
+var cancel = document.getElementById('cancel');
+var undo = document.getElementById('undo');
+var more = document.getElementById('more');
+var details = document.getElementById('details');
+
+function listen() {
+  document.body.setAttribute('data-state', 'listening');
+  sheet.setAttribute('aria-hidden', 'false');
+  sheetText.textContent = '';
+  undo.hidden = true;
+  cancel.textContent = 'Отмена';
+  window.setTimeout(function () { sheetText.textContent = 'Поставь будильник на 8:25'; }, 500);
+}
+function done() {
+  document.body.setAttribute('data-state', 'idle');
+  sheet.setAttribute('aria-hidden', 'true');
+  barText.textContent = 'Будильник на 8:25 поставлен';
+}
+bar.addEventListener('click', listen);
+cancel.addEventListener('click', function () {
+  if (document.body.getAttribute('data-state') === 'listening') {
+    sheetText.textContent = '';
+    done();
+    barText.textContent = 'Скажи, что нужно';
+  } else {
+    barText.textContent = 'Скажи, что нужно';
+  }
+});
+undo.addEventListener('click', function () {
+  barText.textContent = 'Отменено';
+  undo.hidden = true;
+});
+more.addEventListener('click', function () {
+  var open = details.hidden;
+  details.hidden = !open;
+  more.setAttribute('aria-expanded', String(open));
+  more.textContent = open ? 'Скрыть' : 'Показать ещё';
+});
+sheetText.addEventListener('DOMSubtreeModified', function () {
+  if (sheetText.textContent.length > 0) { undo.hidden = false; }
+});
+</script>
+</body>
+</html>

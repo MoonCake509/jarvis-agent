@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Джарвис — вариант 3 «Прибор»</title>
+<style>
+:root{
+  --bg:#0B0D10;
+  --surface:#14171C;
+  --hairline:#22272E;
+  --text-1:#E8EAED;
+  --text-2:#A2A8AF;
+  --text-3:#7C838B;
+  --accent:#E8B15A;
+  --radius-control:10px;
+  --radius-card:14px;
+  --radius-panel:18px;
+  --ease:cubic-bezier(0.23,1,0.32,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  color:var(--text-1);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:15px;
+  line-height:1.4;
+  -webkit-font-smoothing:antialiased;
+}
+.frame{width:390px;height:844px;position:relative;overflow:hidden;background:var(--bg)}
+@media (min-width:900px){
+  body{background:#050607;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .frame{border-radius:36px;box-shadow:0 0 0 1px var(--hairline)}
+}
+.statusbar{
+  height:44px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;
+  font-size:13px;color:var(--text-3);font-variant-numeric:tabular-nums;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.more{
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 4px;
+  font-size:13px;color:var(--text-3);
+  transition:color 150ms ease-out;
+}
+.more:hover{color:var(--text-2)}
+.details{list-style:none;margin-top:8px;display:grid;gap:8px}
+.details li{font-size:15px;color:var(--text-2);padding-left:12px;border-left:1px solid var(--hairline)}
+
+.screen{height:800px;padding:32px 24px 40px;display:flex;flex-direction:column}
+.strip{
+  display:grid;grid-template-columns:repeat(3,1fr);
+  background:var(--surface);border-radius:var(--radius-card);
+}
+.cell{padding:16px;display:flex;flex-direction:column;gap:4px}
+.cell + .cell{border-left:1px solid var(--hairline)}
+.label{font-size:13px;color:var(--text-3)}
+.value{font-size:22px;font-weight:600;color:var(--text-1);font-variant-numeric:tabular-nums;line-height:1.2}
+.value-off{color:var(--text-3)}
+.state{
+  margin-top:24px;min-height:24px;font-size:15px;color:var(--text-2);
+}
+.state-live{color:var(--text-1)}
+.more{margin-top:12px}
+.voicebar{
+  margin-top:auto;width:100%;height:72px;border-radius:var(--radius-panel);
+  background:var(--surface);display:flex;align-items:center;gap:16px;padding:0 20px;
+  color:var(--text-1);
+  transition:background-color 150ms ease-out;
+}
+.eq{display:flex;align-items:center;gap:3px;height:32px;flex:1}
+.eq span{
+  width:3px;height:32px;border-radius:2px;background:var(--text-3);
+  transform:scaleY(0.12);transform-origin:center;
+  transition:background-color 150ms ease-out;
+}
+body[data-state="listening"] .voicebar{background:var(--accent);color:#0B0D10}
+body[data-state="listening"] .eq span{background:#0B0D10;animation:eq 800ms var(--ease) infinite}
+body[data-state="listening"] .eq span:nth-child(3n){animation-delay:140ms}
+body[data-state="listening"] .eq span:nth-child(3n+1){animation-delay:280ms}
+body[data-state="listening"] .eq span:nth-child(5n){animation-delay:420ms}
+@keyframes eq{
+  0%{transform:scaleY(0.12)}
+  45%{transform:scaleY(0.9)}
+  100%{transform:scaleY(0.12)}
+}
+.voicebar-hint{font-size:13px;color:var(--text-3);margin-top:12px;text-align:center}
+.undo{height:32px;padding:0 12px;border-radius:var(--radius-control);background:var(--surface);font-size:13px;color:var(--text-1);margin-left:12px}
+@media (prefers-reduced-motion:reduce){
+  body[data-state="listening"] .eq span{animation:none;transform:scaleY(0.5)}
+}
+[hidden]{display:none}
+</style>
+</head>
+<body data-state="idle">
+<div class="frame">
+  <div class="statusbar"><span>9:41</span><span>64%</span></div>
+  <main class="screen">
+    <section class="strip" aria-label="Сводка">
+      <div class="cell"><span class="label">Встреча</span><span class="value">10:00</span></div>
+      <div class="cell"><span class="label">Заряд</span><span class="value">64%</span></div>
+      <div class="cell"><span class="label">Будильник</span><span class="value value-off">7:00</span></div>
+    </section>
+
+    <p class="state" id="state" aria-live="polite">Дальше: планёрка в 10:00, переговорная 3</p>
+
+    <button class="more" id="more" aria-expanded="false" aria-controls="details">Журнал за сегодня</button>
+    <ul class="details" id="details" hidden>
+      <li>Будильник на 7:00 выключен — 08:12</li>
+      <li>Фонарик выключен — 08:40</li>
+      <li>Таймер на 15 минут — 09:05</li>
+    </ul>
+
+    <button class="voicebar" id="bar" aria-label="Скажи, что нужно">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+        <path d="M5 11a7 7 0 0 0 14 0"></path>
+        <path d="M12 18v3"></path>
+      </svg>
+      <span class="eq" id="eq" aria-hidden="true"></span>
+    </button>
+    <p class="voicebar-hint" id="hint">Нажми и говори</p>
+  </main>
+</div>
+<script>
+var eq = document.getElementById('eq');
+var bar = document.getElementById('bar');
+var state = document.getElementById('state');
+var hint = document.getElementById('hint');
+var more = document.getElementById('more');
+var details = document.getElementById('details');
+var listening = false;
+
+for (var i = 0; i < 24; i++) { eq.appendChild(document.createElement('span')); }
+
+function listen() {
+  listening = true;
+  document.body.setAttribute('data-state', 'listening');
+  state.className = 'state state-live';
+  state.textContent = 'Слушаю…';
+  hint.textContent = 'Нажми ещё раз, когда закончишь';
+}
+function finish() {
+  listening = false;
+  document.body.setAttribute('data-state', 'idle');
+  state.className = 'state state-live';
+  state.innerHTML = 'Будильник на 8:25 поставлен';
+  var btn = document.createElement('button');
+  btn.className = 'undo';
+  btn.textContent = 'Отменить';
+  btn.addEventListener('click', function () {
+    state.textContent = 'Отменено';
+  });
+  state.appendChild(btn);
+  hint.textContent = 'Нажми и говори';
+}
+bar.addEventListener('click', function () { if (listening) { finish(); } else { listen(); } });
+more.addEventListener('click', function () {
+  var open = details.hidden;
+  details.hidden = !open;
+  more.setAttribute('aria-expanded', String(open));
+  more.textContent = open ? 'Скрыть журнал' : 'Журнал за сегодня';
+});
+</script>
+</body>
+</html>

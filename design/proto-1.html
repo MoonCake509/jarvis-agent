@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Джарвис — вариант 1 «Ореол»</title>
+<style>
+:root{
+  --bg:#0B0D10;
+  --surface:#14171C;
+  --hairline:#22272E;
+  --text-1:#E8EAED;
+  --text-2:#A2A8AF;
+  --text-3:#7C838B;
+  --accent:#E8B15A;
+  --radius-control:10px;
+  --radius-card:14px;
+  --radius-panel:18px;
+  --ease:cubic-bezier(0.23,1,0.32,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  color:var(--text-1);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-size:15px;
+  line-height:1.4;
+  -webkit-font-smoothing:antialiased;
+}
+.frame{width:390px;height:844px;position:relative;overflow:hidden;background:var(--bg)}
+@media (min-width:900px){
+  body{background:#050607;display:flex;align-items:center;justify-content:center;min-height:100vh}
+  .frame{border-radius:36px;box-shadow:0 0 0 1px var(--hairline)}
+}
+.statusbar{
+  height:44px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;
+  font-size:13px;color:var(--text-3);font-variant-numeric:tabular-nums;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.more{
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 4px;
+  font-size:13px;color:var(--text-3);
+  transition:color 150ms ease-out;
+}
+.more:hover{color:var(--text-2)}
+.details{list-style:none;margin-top:8px;display:grid;gap:8px}
+.details li{font-size:15px;color:var(--text-2);padding-left:12px;border-left:1px solid var(--hairline)}
+
+.screen{height:800px;padding:40px 24px 48px;display:flex;flex-direction:column;justify-content:space-between}
+.summary-main{font-size:28px;font-weight:600;line-height:1.2;letter-spacing:-0.01em}
+.summary-sub{margin-top:8px;font-size:17px;color:var(--text-2)}
+.more{margin-top:16px}
+.voice{display:flex;flex-direction:column;align-items:center}
+.transcript{
+  min-height:44px;width:100%;text-align:center;font-size:17px;color:var(--text-2);
+  margin-bottom:24px;
+}
+.orb-wrap{position:relative;width:128px;height:128px;display:grid;place-items:center}
+.orb-ring{
+  position:absolute;inset:0;border-radius:50%;border:1px solid var(--hairline);
+  transition:border-color 150ms ease-out;
+}
+.orb{
+  position:relative;width:96px;height:96px;border-radius:50%;
+  background:var(--surface);color:var(--text-1);display:grid;place-items:center;
+  transition:background-color 150ms ease-out,color 150ms ease-out,transform 160ms var(--ease);
+  touch-action:none;
+}
+.orb:active{transform:scale(0.97)}
+.hint{margin-top:20px;font-size:13px;color:var(--text-3)}
+.result{margin-top:16px;font-size:15px;color:var(--text-2);display:flex;gap:12px;align-items:center}
+.undo{height:32px;padding:0 12px;border-radius:var(--radius-control);background:var(--surface);font-size:13px;color:var(--text-1)}
+body[data-state="listening"] .orb{background:var(--accent);color:#0B0D10}
+body[data-state="listening"] .orb-ring{border-color:var(--accent);animation:halo 1200ms var(--ease) infinite}
+body[data-state="listening"] .transcript{color:var(--text-1)}
+@keyframes halo{
+  0%{transform:scale(1);opacity:1}
+  100%{transform:scale(1.16);opacity:0}
+}
+@media (prefers-reduced-motion:reduce){
+  body[data-state="listening"] .orb-ring{animation:none}
+}
+[hidden]{display:none}
+</style>
+</head>
+<body data-state="idle">
+<div class="frame">
+  <div class="statusbar"><span>9:41</span><span>64%</span></div>
+  <main class="screen">
+    <section class="summary">
+      <h1 class="summary-main">Три встречи, первая в 10:00</h1>
+      <p class="summary-sub">Заряд 64%</p>
+      <p class="summary-sub">Будильник на 7:00 выключен</p>
+      <button class="more" id="more" aria-expanded="false" aria-controls="details">Показать ещё</button>
+      <ul class="details" id="details" hidden>
+        <li>Планёрка — 10:00, переговорная 3</li>
+        <li>Созвон с подрядчиком — 13:30</li>
+        <li>Тренировка — 18:30</li>
+      </ul>
+    </section>
+
+    <section class="voice">
+      <p class="transcript" id="transcript" aria-live="polite"></p>
+      <div class="orb-wrap">
+        <span class="orb-ring" aria-hidden="true"></span>
+        <button class="orb" id="orb" aria-label="Удерживай и говори">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+            <path d="M5 11a7 7 0 0 0 14 0"></path>
+            <path d="M12 18v3"></path>
+          </svg>
+        </button>
+      </div>
+      <p class="hint" id="hint">Удерживай и говори</p>
+      <p class="result" id="result" hidden>
+        <span id="resultText">Будильник на 8:25 поставлен</span>
+        <button class="undo" id="undo">Отменить</button>
+      </p>
+    </section>
+  </main>
+</div>
+<script>
+var orb = document.getElementById('orb');
+var transcript = document.getElementById('transcript');
+var hint = document.getElementById('hint');
+var result = document.getElementById('result');
+var resultText = document.getElementById('resultText');
+var undo = document.getElementById('undo');
+var more = document.getElementById('more');
+var details = document.getElementById('details');
+var holding = false;
+
+function start() {
+  if (holding) return;
+  holding = true;
+  document.body.setAttribute('data-state', 'listening');
+  result.hidden = true;
+  transcript.textContent = 'Слушаю…';
+  hint.textContent = 'Отпусти, когда закончишь';
+}
+function stop() {
+  if (!holding) return;
+  holding = false;
+  document.body.setAttribute('data-state', 'idle');
+  transcript.textContent = 'Поставь будильник на 8:25';
+  hint.textContent = 'Удерживай и говори';
+  resultText.textContent = 'Будильник на 8:25 поставлен';
+  result.hidden = false;
+}
+orb.addEventListener('pointerdown', function (e) { e.preventDefault(); start(); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) {
+  orb.addEventListener(ev, function () { stop(); });
+});
+orb.addEventListener('keydown', function (e) {
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); start(); }
+});
+orb.addEventListener('keyup', function (e) {
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); stop(); }
+});
+undo.addEventListener('click', function () {
+  result.hidden = true;
+  transcript.textContent = 'Отменено';
+});
+more.addEventListener('click', function () {
+  var open = details.hidden;
+  details.hidden = !open;
+  more.setAttribute('aria-expanded', String(open));
+  more.textContent = open ? 'Скрыть' : 'Показать ещё';
+});
+</script>
+</body>
+</html>
