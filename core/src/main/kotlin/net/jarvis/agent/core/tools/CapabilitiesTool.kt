@@ -13,6 +13,8 @@ import net.jarvis.agent.core.ToolSpec
 /**
  * «Что ты умеешь»: перечисляет инструменты из реестра, читая ToolSpec.
  * Захардкоженного списка нет: отключили инструмент — он исчез из ответа.
+ * Инструменты, которые вызываются только как обратное действие (announced = false),
+ * в список не попадают: голосом их сказать нельзя.
  */
 class CapabilitiesTool(private val registry: ToolRegistry) : Tool {
 
@@ -30,7 +32,7 @@ class CapabilitiesTool(private val registry: ToolRegistry) : Tool {
     override fun describe(args: Args): String = "список команд агента"
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
-        val tools = registry.all()
+        val tools = registry.all().filter { it.spec.announced }
         if (tools.isEmpty()) return ToolResult(ok = true, message = "Пока не умею ничего.")
         val category = args.text("category")?.trim()
         if (!category.isNullOrEmpty()) {

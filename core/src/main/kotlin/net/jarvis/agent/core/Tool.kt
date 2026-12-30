@@ -6,7 +6,9 @@ package net.jarvis.agent.core
  * работа без сети, доступ на заблокированном экране и инструмент отмены.
  *
  * title и category нужны команде «что ты умеешь»: она читает реестр,
- * а не захардкоженный текст.
+ * а не захардкоженный текст. announced = false у инструментов, которые
+ * вызываются только как обратное действие: голосом их сказать нельзя,
+ * поэтому в список команд они не попадают.
  */
 data class ToolSpec(
     val id: String,
@@ -17,6 +19,7 @@ data class ToolSpec(
     val inverse: String? = null,
     val title: String = id,
     val category: String = ToolCategory.OTHER,
+    val announced: Boolean = true,
 )
 
 /** Что нужно выполнить, чтобы отменить действие. */

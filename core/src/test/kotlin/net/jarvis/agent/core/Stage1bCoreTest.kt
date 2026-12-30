@@ -121,6 +121,25 @@ class Stage1bCoreTest {
     }
 
     @Test
+    fun capabilitiesSkipToolsThatAreOnlyInverse() {
+        runBlocking {
+            val hidden = ToolSpec("note.restore", ArgsSchema.EMPTY, { _, _ -> 1 }, announced = false)
+            val registry = registryOf(
+                FakeTool(spec("alarm.create", 1, "будильник", ToolCategory.TIME)),
+                FakeTool(hidden),
+            )
+            val tool = CapabilitiesTool(registry)
+            registry.register(tool)
+
+            val result = tool.execute(Args.EMPTY, "u1")
+
+            assertEquals("2", result.data["count"])
+            assertTrue(result.message.contains("Умею 2 команд"))
+            assertFalse(result.message.contains("note.restore"))
+        }
+    }
+
+    @Test
     fun toolSpecTitleDefaultsToId() {
         val plain = ToolSpec("x.y", ArgsSchema.EMPTY, { _, _ -> 0 })
         assertEquals("x.y", plain.title)
