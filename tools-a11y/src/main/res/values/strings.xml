@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_description">Снимок экрана, чтение видимого текста, блокировка и убирание приложения по запросу владельца.</string>
+</resources>
