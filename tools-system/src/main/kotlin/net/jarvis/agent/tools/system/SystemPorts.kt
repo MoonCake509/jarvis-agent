@@ -236,3 +236,48 @@ data class PermissionState(val title: String, val granted: Boolean)
 interface PermissionInspector {
     fun runtime(): List<PermissionState>
 }
+
+/** Отправка SMS: внешнее действие, поэтому только через порт. */
+sealed class SmsResult {
+    object Sent : SmsResult()
+    data class NeedsPermission(val permission: String) : SmsResult()
+    data class Failed(val reason: String) : SmsResult()
+}
+
+data class SentSms(val number: String, val text: String)
+
+interface SmsSender {
+    suspend fun send(number: String, text: String): SmsResult
+
+    /** Последнее сообщение, которое система приняла к отправке. */
+    fun lastSent(): SentSms?
+}
+
+/** Точка на карте: банкомат и расстояние до него по прямой. */
+data class PlaceItem(val name: String, val distanceMeters: Int, val latitude: Double, val longitude: Double)
+
+sealed class PlacesResult {
+    data class Found(val places: List<PlaceItem>) : PlacesResult()
+    object NoLocation : PlacesResult()
+    object NoPermission : PlacesResult()
+    object Offline : PlacesResult()
+    object NothingFound : PlacesResult()
+    data class Failed(val reason: String) : PlacesResult()
+}
+
+interface PlacesService {
+    suspend fun nearestAtms(limit: Int): PlacesResult
+}
+
+/** Подключённое устройство: Bluetooth или USB. */
+data class ConnectedDevice(val name: String, val kind: String)
+
+sealed class DevicesResult {
+    data class Devices(val devices: List<ConnectedDevice>) : DevicesResult()
+    data class NeedsPermission(val permission: String) : DevicesResult()
+    data class Failed(val reason: String) : DevicesResult()
+}
+
+interface ConnectedDevicesReader {
+    fun read(): DevicesResult
+}
