@@ -20,6 +20,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "сколько", "какой", "какая", "какие", "что", "не", "таймер", "будильник", "будильники",
         "заметка", "заметку", "заметки", "отмена", "стоп", "подожди", "да", "нет", "ага", "угу",
         "верно", "подтверждаю", "делай", "давай", "хорошо", "верни", "громче", "тише", "фонарик",
+        "ответь", "сбрось", "отклони", "отбей", "прими", "возьми",
         "wifi", "журнал", "автоповорот", "яркость", "громкость", "заряд", "батарея", "батареи",
         "напомнить", "позвонить", "записать", "удалить", "включить", "выключить", "отключить",
         "поставить", "установить", "сделать", "показать", "отменить",
@@ -87,6 +88,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             ?: matchReminder(ctx)
             ?: matchNote(ctx)
             ?: matchCall(ctx)
+            ?: matchIncomingCall(ctx)
             ?: matchFlashlight(ctx)
             ?: matchWifi(ctx)
             ?: matchScreenshot(ctx)
@@ -250,6 +252,19 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         slots["name"] = Slot.Text(tail)
         slots["nameKey"] = Slot.Text(Names.canonical(tail))
         return c.command("call.dial", slots)
+    }
+
+    /** Входящий звонок: «ответь на звонок», «сбрось звонок». */
+    private fun matchIncomingCall(c: Ctx): ParseResult? {
+        val head = c.tokens.firstOrNull() ?: return null
+        val tail = c.tokens.drop(1).filter { it != "на" }
+        val first = tail.firstOrNull() ?: return null
+        if (first != "звонок" && first != "звонка" && first != "трубку") return null
+        return when (head) {
+            "ответь", "прими", "возьми" -> c.command("call.answer", emptyMap())
+            "сбрось", "отклони", "отбей" -> c.command("call.reject", emptyMap())
+            else -> null
+        }
     }
 
     private fun matchFlashlight(c: Ctx): ParseResult? {
