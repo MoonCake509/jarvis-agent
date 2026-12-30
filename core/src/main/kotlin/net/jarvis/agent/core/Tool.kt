@@ -66,5 +66,9 @@ object ToolCategory {
     const val NOTES = "заметки и задачи"
     const val SECURITY = "безопасность"
     const val AGENT = "управление агентом"
+    const val FINANCE = "финансы"
+    const val HEALTH = "здоровье"
+    const val MAIL = "почта и документы"
+    const val TRAVEL = "путешествия"
     const val OTHER = "прочее"
 }
