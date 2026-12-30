@@ -370,3 +370,116 @@
 
 **Последствия.** Без сети погода недоступна; остальные 85 инструментов работают офлайн. На устройстве не проверено.
 
+## ADR-036. TDLib: источник найден, адаптер отложен
+
+**Контекст.** Этап 2 требует Telegram на телефоне. ADR-008 зафиксировал, что на Maven Central артефакта TDLib нет. Бриф требует исследовать доступные источники, а если подключить нельзя — отложить библиотеку и честно записать это в отчёт.
+
+**Решение.** Источники проверены на сервере сборки.
+
+| Что проверяли | Результат |
+| --- | --- |
+| Maven Central, группа `org.drinkless.tdlib` | пусто |
+| Maven Central, артефакт с именем `tdlib` | `ca.denisab85:tdlib:v1.8.8-20221107`: jar 1 205 478 байт, 1788 классов `org.drinkless.tdlib.TdApi`, ни одного файла `.so` — привязки без нативной части |
+| Готовый AAR сообщества | `io.github.tdlib-android:core:0.1.7` — TDLib 1.8.73, лицензия BSL-1.0, https://github.com/AkashPriyadarshii/tdlib-android |
+| JitPack | поиск пуст |
+| Сборка из исходников на сервере | cmake в SDK нет (системный `C:\Program Files\CMake\bin\cmake.exe` есть), Rust не установлен, платформы android-36 нет; NDK 30.0.16248370 на месте |
+
+AAR скачан и разобран: 41 004 803 байт, `minCompileSdk=1`, `minAndroidGradlePluginVersion=1.0.0`, `minSdkVersion 26`, четыре ABI с `libtdjni.so` (arm64-v8a 20 880 416, armeabi-v7a 17 196 896, x86 23 482 416, x86_64 25 143 824 байт), `classes.jar` 2 692 739 байт с `org/drinkless/tdlib/Client.class` и `TdApi.class`, `proguard.txt` с правилом `-keep class org.drinkless.tdlib.**`.
+
+Библиотека не подключена, адаптер отложен. Причины: без экрана авторизации (номер, код, 2FA) подключение бессмысленно; нативные библиотеки нечем проверить — телефон не подключён; APK вырос бы на 20,9 МБ (только arm64-v8a) или на 86,7 МБ (все четыре ABI) к нынешним 24,7 МБ. В приложении стоит `NotConnectedTelegramClient`: инструменты отвечают «Telegram не подключён» и ничего не выдумывают (ADR-039).
+
+План подключения, когда появится телефон: зависимость в `gradle/libs.versions.toml` и `telegram/build.gradle.kts`; адаптер на `org.drinkless.tdlib.Client` в модуле `telegram`; данные TDLib — в `filesDir/tdlib`; `api_id` и `api_hash` — из настроек; экран авторизации: номер, код, 2FA; проверка на устройстве.
+
+**Альтернативы.** Подключить AAR сразу, без проверки на телефоне — в APK появятся нативные библиотеки, которые нечем проверить, а команд без сеанса всё равно не будет. Собрать TDLib из исходников — на сервере нет нужных инструментов, сборка долгая. Читать переписку из уведомлений — уже работает, но это уведомления, а не переписка (ADR-029). Bot API — не личный аккаунт владельца.
+
+**Последствия.** Десять инструментов Telegram зарегистрированы и покрыты тестами на двойнике, но на телефоне отвечают «не подключено». Ключи `api_id` и `api_hash` сохраняются через `SettingsController.saveTelegramKeys`, но поля ввода на экране настроек нет: оно появится вместе с экраном авторизации. Пробные артефакты (`app\build\probe-tdlib`) с сервера удалены.
+
+## ADR-037. Шлюз LLM, роутер фраз и правило «чужой текст — не команда»
+
+**Контекст.** spec §5 (принцип 3) и §9: модель работает через свой шлюз с заменяемой моделью, тексты Telegram в модель не уходят, команда может быть предложена только по фразе владельца. Бриф требует `LlmRouter`, отдельный справочный вызов и честный отказ без сети.
+
+**Решение.** Модуль `llm` не зависит ни от ядра, ни от Android (ADR-001). `LlmClient.chat(messages, model)` — один запрос с тайм-аутом: `model = null` берёт модель активного провайдера, иначе это разовый переход на другую модель того же шлюза. `LlmProvider` — имя, адрес, модель, токен и тайм-аут (по умолчанию 15 000 мс); `LlmSettings` — активный провайдер, список и переключение. `HttpLlmClient` — OpenAI-совместимый `POST {адрес}/chat/completions` через порт `LlmTransport` (на телефоне `HttpURLConnection`, в тестах двойник). Причины отказа разложены в `LlmFailure`: шлюз не настроен, тайм-аут, сеть, HTTP-код, ответ не JSON, пустой ответ, чужой текст — у каждой честная фраза владельцу.
+
+`LlmRouter` принимает фразу и её источник (`PhraseOrigin`: голос владельца, уведомление, Telegram, экран, прочее). Любой источник, кроме голоса владельца, отклоняется без вызова модели. Ответ модели — JSON; обёртка из тройных обратных кавычек снимается. Команда принимается, только если её идентификатор есть в переданном списке инструментов и уверенность не ниже 0,75; иначе отказ. `ask(question, origin)` — справочный вопрос без инструментов; текст Telegram отклоняется без вызова модели.
+
+В приложении `FallbackRouter` включается только когда грамматика не поняла фразу, телефон не офлайн и шлюз настроен. Модель получает фразу владельца и подсказки о голосовых инструментах реестра. Предложенная команда помечается `proposedByAgent = true` и проходит тот же гейт: подтверждение «да» даже у команды уровня 0. Аргументы приводятся к типам схемы, лишние отбрасываются. Без настроенного шлюза агент отвечает обычное «Не понял». Справочные вопросы — инструмент `llm.ask` (уровень 0, нужна сеть): вопрос уходит в исходном виде, инструментов у модели нет.
+
+**Альтернативы.** Модель на устройстве — тяжелее и не решает задачу шлюза (ADR-017). Доверять модели всегда — нарушает spec §5. Класть в контекст уведомления и Telegram — запрещено.
+
+**Последствия.** Без сети и без настроенного шлюза модель не вызывается, локальный гейт работает как раньше. Тесты: `foreignTextIsRefusedWithoutCall`, `promptCarriesOnlyOwnerPhraseAndCatalog`, `askRefusesTelegramTextWithoutCall`, `unknownToolIsRefused`, `lowConfidenceIsRefused`, `notConfiguredIsRefused`, `gatewayFailureIsRefusedHonestly`, `telegramTextNeverReachesModel`, `fallbackProposalGoesThroughGateWithConfirmation`, `fallbackConvertsArgumentsBySchemaAndDropsUnknown`, `fallbackRefusesForeignTextWithoutCallingModel`, `controllerSkipsModelOffline`, `controllerFallsBackToNotUnderstoodWithoutGateway`.
+
+## ADR-038. Токен шлюза в Keystore, адрес и модель в настройках, лог без токена
+
+**Контекст.** spec §5 «Безопасность» и бриф: токен — в Keystore, адрес и модель — в настройках, не в коде; токен не логируется.
+
+**Решение.** `TokenStore` — отдельный порт. На телефоне `KeystoreTokenStore`: ключ AES-256 в `AndroidKeyStore` (алиас `jarvis-llm-token`), шифрование `AES/GCM/NoPadding` с тегом 128 бит; в `SharedPreferences` (`jarvis-secrets`) лежит только `iv:шифротекст` в base64. В тестах — `InMemoryTokenStore`. `AppSettings` хранит имя, адрес и модель провайдера, активного провайдера, тайм-аут (15 000 мс) и ключи Telegram; токена там нет. `AppLlmSettings` собирает провайдера из настроек и хранилища токена; пустой токен при сохранении не стирает прежний. `SettingsController.saveLlm(baseUrl, model, token)` и `clearLlmToken()`; состояние экрана показывает `llmTokenSaved` и `llmConfigured`, но не значение токена, а поле токена очищается после сохранения. В журнал уходит только факт вызова и ошибка: `LlmLog` пишет в `JarvisLog` с тегом `llm` (в logcat — `Jarvis.llm`), без токена и без текстов запросов.
+
+**Альтернативы.** Токен в `SharedPreferences` открытым текстом — читается при доступе к данным приложения. Токен в коде — попадает в репозиторий. Экран настроек без поля токена — шлюз не настроить.
+
+**Последствия.** Без токена шлюз считается не настроенным: справочные вопросы и запасной разбор не работают, агент честно говорит об этом. Тесты: `tokenIsNeverLogged`, `logRecordsOnlyErrorFact`, `settingsKeepAddressAndModelButNotToken`, `settingsControllerSavesGatewayAndToken`, `emptyTokenKeepsSavedOne`, `settingsWithoutProvidersHaveNoActiveGateway`, `settingsSelectSwitchesProvider`. На устройстве не проверено.
+
+## ADR-039. Telegram: интерфейс клиента, десять инструментов и уровни
+
+**Контекст.** Раздел 3 и строка §19 spec-commands: чтение последних сообщений, «что написала X», отправка с подтверждением, ответ, пересылка, удаление, отметка прочитанным, закреп, поиск по переписке, отзыв сеанса. TDLib не подключён (ADR-036).
+
+**Решение.** Модуль `telegram` зависит только от `core` (ADR-001). Интерфейс `TelegramClient`: `connected`, `chat`, `recentMessages`, `messagesFrom`, `lastMessage`, `send`, `reply`, `forward`, `deleteLast`, `markRead`, `pin`, `search`, `revokeSession`; результат — `TelegramResult` (`Ok`, `NotConnected`, `NotFound`, `Failed`). В приложении стоит `NotConnectedTelegramClient`: честный отказ на каждый вызов.
+
+Уровни инструментов: `telegram.read`, `telegram.from`, `telegram.search` — 0; `telegram.pin` — 1; `telegram.send`, `telegram.reply`, `telegram.forward`, `telegram.delete`, `telegram.mark_read`, `telegram.revoke_session` — 3. Все требуют сети, не работают на заблокированном экране и не имеют обратного действия. Чтение чата не отмечает сообщения прочитанными: это отдельная команда, и её описание прямо говорит, что собеседник увидит прочтение. Вслух читает только системный синтез, длина ответа ограничена 900 знаками; тексты сообщений в модель не попадают (ADR-037). Проверка результата — по данным клиента: последнее сообщение в чате наше и с тем же текстом, счётчик непрочитанных обнулился, чат закреплён, сеанс отозван.
+
+**Альтернативы.** Читать переписку из уведомлений — уже есть, но это не переписка (ADR-029). Bot API — не личный аккаунт владельца. Сделать вид, что отправка сработала, — ложь владельцу.
+
+**Последствия.** Пока нет адаптера, все десять команд отвечают «Telegram не подключён». Сеанс и база TDLib должны лежать только в приватной папке приложения, `api_id` и `api_hash` — в настройках. Тесты: `readDoesNotMarkMessagesRead`, `readWithoutSessionSaysNotConnected`, `notConnectedClientIsHonestEverywhere`, `sendDeliversTextAndVerifies`, `sendVerifyFailsWhenTextDiffers`, `markReadClearsUnreadAndVerifies`, `markReadDescribesThatSenderSeesIt`, `revokeSessionDisconnectsAndVerifies`, `gateConfirmsSendAndReply`, `gateConfirmsMarkReadAndDelete`, `gateRefusesWithoutNetwork`, `gateRefusesWhenLocked`, `spokenTextIsLimited`.
+
+## ADR-040. Разбор команд этапа 2: порядок групп и «не выдумывать действие»
+
+**Контекст.** В каталоге 54 строки с «Этап = 2» (разделы 2, 3, 4, 6, 7, 8, 9, 11, 12, 16, 17, 18, 19 и 20). Часть из них механизма не имеет, и отвечать на них чужим действием нельзя (ADR-032).
+
+**Решение.** Порядок групп в `Nlu.parse`: ответы на подтверждение, мета-команды, команды агента, отмена, задачи, списки, заметки, напоминания, `Stage2Commands`, `TelegramCommands`, команды экрана, системные, калькулятор, правила блока 1, `LlmCommands`, «не понял». Модель стоит последней: локальная грамматика всегда выигрывает (`localCommandsWinOverModel`).
+
+`Stage2Commands` разбирает SMS (§2), часовой пояс и банкоматы (§16), подключённые устройства и «Забудь это» (§19); не хватает аргумента — уточнение, а не догадка. `TelegramCommands` разбирает отправку, ответ, чтение, «что написал Х», пересылку, удаление, отметку прочитанным, закреп, поиск и отзыв сеанса; имена чатов и отправителей приводятся к нижнему регистру, чат у отметки прочитанным задаётся формой «в чате Х», цели этапа 3 (канал, файл, голосовое, WhatsApp) не распознаются. `LlmCommands` отправляет справочные вопросы разделов 9, 12 и 17 в `llm.ask` с исходной фразой; фразы, упоминающие экран, Telegram, уведомления, «последнее сообщение» или чат, не распознаются — чужой текст в модель не отдаётся.
+
+Восемнадцать строк (разделы 4, 6, 7, 8 и 18) не распознаются: механизма нет, агент говорит «не понял». При настроенном шлюзе и сети такие фразы может разобрать модель — с подтверждением (ADR-037). Поиск по переписке сделан в этапе 2, хотя строка каталога помечена этапом 3.
+
+**Альтернативы.** Отдать разбор модели целиком — нужен шлюз и сеть, а правило «чужой текст — не команда» перестаёт быть твёрдым. Угадывать действие по похожим словам — ответ не на тот вопрос.
+
+**Последствия.** Из 54 строк: 28 разбираются в команду, 6 уточняются, 2 — мета-команда и правка, 18 не распознаны. Полная таблица — `docs/COMMANDS.md`. Тесты: набор `NluStage2Test`.
+
+## ADR-041. SMS, банкоматы, часовой пояс и подключённые устройства
+
+**Контекст.** Строки этапа 2 вне Telegram и модели: «Отправь SMS маме: буду в 8» (§2), «Где ближайший банкомат» и «Покажи часовой пояс города» (§16), «Покажи подключённые устройства» (§19).
+
+**Решение.** Четыре инструмента в `tools-system`, порты — в `SystemPorts`, Android-адаптеры — в пакете `android` модуля.
+
+`sms.send` — уровень 3, нужна сеть. Контакт ищется по каноническому ключу имени; при нескольких совпадениях агент переспрашивает. `AndroidSms` отправляет системным `SmsManager` (`divideMessage` для длинных сообщений) и ждёт отчёт о доставке через `PendingIntent` до 10 с; без `SEND_SMS` — честный отказ. Проверка — по последнему принятому системой сообщению.
+
+`places.atm` — уровень 0, нужна сеть. `OverpassPlaces` спрашивает Overpass API (`https://overpass-api.de/api/interpreter`) без ключа: узлы `amenity=atm` в радиусе 1500 м, тайм-аут запроса 15 с, расстояние по прямой по формуле гаверсинусов. Без геолокации, разрешения или сети — честный отказ; «рядом нет» — тоже ответ. Расстояние печатается с русской локалью («1,3 км»).
+
+`time.zone` — уровень 0, без сети: пояс и время города через `WorldClock`, разница с местным временем в часах.
+
+`device.connected` — уровень 0, без сети. `AndroidConnectedDevices` читает Bluetooth через `BluetoothManager.getConnectionState(device, profile)` по профилям HEADSET, A2DP, GATT и GATT_SERVER, неспаренные BLE-устройства — через `getConnectedDevices(GATT)`, USB — через `UsbManager`. Нужно `BLUETOOTH_CONNECT`; без него агент честно отказывает. `BluetoothDevice.isConnected()` — скрытый API, поэтому не используется.
+
+Все четыре не работают на заблокированном экране.
+
+**Альтернативы.** Отправлять SMS через intent мессенджера — откроется приложение, а не уйдёт сообщение. Google Places — нужен ключ. Маршрут вместо расстояния по прямой — другой инструмент, навигация более позднего этапа.
+
+**Последствия.** Нужны разрешения `SEND_SMS`, `INTERNET` и `BLUETOOTH_CONNECT` (ADR-043). На устройстве не проверено. Тесты: `smsSendsToContactNumber`, `smsWithoutPermissionIsHonest`, `smsWithAmbiguousContactAsksAgain`, `smsGateConfirmsAtLevelThree`, `smsGateRefusesWithoutNetwork`, `atmReadsNearestPlaces`, `atmSaysWhenNothingFound`, `atmWithoutLocationIsHonest`, `atmOfflineIsHonest`, `atmLimitsCount`, `timeZoneReportsOffsetAndTime`, `timeZoneUnknownCityIsHonest`, `timeZoneWorksOfflineAndActsAtOnce`, `connectedDevicesListsThem`, `connectedDevicesSaysWhenEmpty`, `connectedDevicesWithoutPermissionIsHonest`, `stage2ToolsAreNotAllowedWhenLocked`.
+
+## ADR-042. «Забудь это»: удаление последней чужой фразы из журнала
+
+**Контекст.** Строка §19 «Забудь это». Журнал пишет записи вокруг вызова инструмента, поэтому у одной фразы записей может быть несколько.
+
+**Решение.** `Journal.forgetLast(exceptUtteranceId)` находит самую новую запись чужой фразы (не текущей), удаляет все записи с тем же `utteranceId` и возвращает их новыми вперёд; пустой список — забывать нечего. `AgentForgetTool` (`agent.forget`) — уровень 3 с подтверждением «да», работает без сети, на заблокированном экране отказывает, обратного действия нет. Записи самой команды «забудь это» остаются: по ним видно, что агент забыл. Проверка — по данным журнала: удалённых записей в нём больше нет. В базе это запросы `JarvisDao.lastForeignJournal`, `journalByUtterance` и `deleteJournalByUtterance`; `LastEntryJournal` обновляет последнюю запись в памяти, чтобы «почему ты так решил» не отвечало по забытой фразе.
+
+**Альтернативы.** Очистить журнал целиком — теряется история. Удалить только последнюю запись — у фразы может быть несколько записей. Отмена — вернуть удалённые записи нельзя.
+
+**Последствия.** Действие необратимое, поэтому уровень 3. Тесты: `forgetRemovesAllEntriesOfLastForeignPhrase`, `forgetOnEmptyJournalReturnsNothing`, `forgetWithoutExceptionTakesNewestPhrase`, `forgetKeepsOlderPhrases`, `toolForgetsAndReportsPhrase`, `toolSaysWhenNothingToForget`, `verifyFailsWithoutExecution`, `verifyFailsWhenEntriesStay`, `gateAsksConfirmationAtLevelThree`, `toolIsLocalAndNotAllowedWhenLocked`.
+
+## ADR-043. Манифест и версия 0.3.0-block3
+
+**Контекст.** Этап 2 добавляет шлюз LLM, Overpass и SMS — нужны разрешения; версия APK должна отражать блок.
+
+**Решение.** В манифест добавлены `INTERNET` (шлюз LLM и Overpass) и `SEND_SMS` (`sms.send`); `BLUETOOTH_CONNECT` уже был в блоке 2. Версия: `versionCode = 3`, `versionName = "0.3.0-block3"`. Внешних зависимостей блок не добавил: TDLib не подключён (ADR-036), модули `llm` и `telegram` подключены как проекты. Инструменты этапа 2 собираются отдельной функцией `registerStage2`, поэтому реестр блоков 1–2 и его тесты не менялись.
+
+**Альтернативы.** Подключить TDLib и добавить его разрешения — библиотека не подключена (ADR-036). Менять `versionCode` без причины нельзя: по нему система понимает, что это обновление.
+
+**Последствия.** В APK 102 инструмента, из них 100 голосовых. На устройстве не проверено: выданные разрешения покажет `adb shell dumpsys package net.jarvis.agent`.
