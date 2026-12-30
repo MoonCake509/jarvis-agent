@@ -27,6 +27,7 @@ import net.jarvis.agent.llm.RouterOutcome
 import net.jarvis.agent.llm.RouterRefusal
 import net.jarvis.agent.nlu.Nlu
 import net.jarvis.agent.nlu.ParseResult
+import net.jarvis.agent.tools.local.EXACT_ALARM_FAILURE
 import net.jarvis.agent.voice.ListeningSession
 import net.jarvis.agent.voice.SpeechToText
 import net.jarvis.agent.voice.TextToSpeech
@@ -45,6 +46,8 @@ data class AssistantUiState(
     val partial: String = "",
     val result: String = "",
     val undoAvailable: Boolean = false,
+    /** Инструмент отказал из-за точных будильников: экран предлагает выдать разрешение. */
+    val exactAlarmPermissionNeeded: Boolean = false,
     val confirmation: ConfirmationUi? = null,
     val summary: SummaryUi = SummaryUi("Ничего не запланировано", emptyList(), emptyList()),
     val detailsExpanded: Boolean = false,
@@ -243,7 +246,10 @@ class AssistantController(
             is AgentReply.AskAgain -> show(reply.message)
             is AgentReply.Refused -> show(reply.message)
             is AgentReply.Cancelled -> show(reply.message)
-            is AgentReply.Failed -> show(reply.message)
+            is AgentReply.Failed -> show(
+                reply.message,
+                exactAlarmPermissionNeeded = reply.failure == EXACT_ALARM_FAILURE,
+            )
             is AgentReply.Repeated -> show(reply.message)
             is AgentReply.Nothing -> show(reply.message)
         }
@@ -265,7 +271,11 @@ class AssistantController(
         }
     }
 
-    private fun show(message: String, undoAvailable: Boolean = false) {
+    private fun show(
+        message: String,
+        undoAvailable: Boolean = false,
+        exactAlarmPermissionNeeded: Boolean = false,
+    ) {
         confirmationJob?.cancel()
         _state.update {
             it.copy(
@@ -273,6 +283,7 @@ class AssistantController(
                 partial = "",
                 result = message,
                 undoAvailable = undoAvailable,
+                exactAlarmPermissionNeeded = exactAlarmPermissionNeeded,
                 confirmation = null,
             )
         }

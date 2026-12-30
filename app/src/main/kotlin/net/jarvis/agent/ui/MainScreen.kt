@@ -38,6 +38,8 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onRequestShizuku: () -> Unit,
+    exactAlarmGranted: Boolean,
+    onOpenExactAlarmSettings: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -58,6 +60,16 @@ fun MainScreen(
                 modifier = Modifier.padding(top = JarvisSpace.Xs),
             )
         }
+        if (!exactAlarmGranted) {
+            Text(
+                text = "Точные будильники выключены: будильник и таймер не сработают",
+                style = JarvisType.Caption,
+                color = JarvisColors.Tertiary,
+                modifier = Modifier
+                    .padding(top = JarvisSpace.Sm)
+                    .clickable { onOpenExactAlarmSettings() },
+            )
+        }
         Text(
             text = if (state.detailsExpanded) "Скрыть" else "Показать ещё",
             style = JarvisType.Caption,
@@ -73,6 +85,10 @@ fun MainScreen(
             DetailRow("Настройки", onClick = onOpenSettings)
             DetailRow("Служба доступности", onClick = onOpenAccessibility)
             DetailRow("Права Shizuku", onClick = onRequestShizuku)
+            DetailRow(
+                "Разрешение: точные будильники — " + if (exactAlarmGranted) "есть" else "нет",
+                onClick = onOpenExactAlarmSettings,
+            )
         }
 
         Spacer(modifier = Modifier.weight(1f))
@@ -82,6 +98,10 @@ fun MainScreen(
             if (state.undoAvailable) {
                 Spacer(modifier = Modifier.height(JarvisSpace.Sm))
                 ActionButton(text = "Отменить", onClick = onUndo)
+            }
+            if (state.exactAlarmPermissionNeeded) {
+                Spacer(modifier = Modifier.height(JarvisSpace.Sm))
+                ActionButton(text = "Выдать разрешение", onClick = onOpenExactAlarmSettings)
             }
             Spacer(modifier = Modifier.height(JarvisSpace.Md))
         }

@@ -50,6 +50,12 @@ class MainActivity : ComponentActivity() {
             ) { }
             LaunchedEffect(Unit) { permissions.launch(RUNTIME_PERMISSIONS) }
 
+            var exactAlarmGranted by remember { mutableStateOf(container.scheduler.canScheduleExactAlarms()) }
+
+            val exactAlarmSettings = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { exactAlarmGranted = container.scheduler.canScheduleExactAlarms() }
+
             val folderPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree(),
             ) { uri: Uri? ->
@@ -120,6 +126,10 @@ class MainActivity : ComponentActivity() {
                 onCloseScreen = container.screens::close,
                 onOpenAccessibility = { openAccessibilitySettings() },
                 onRequestShizuku = { ShizukuAccess.request() },
+                exactAlarmGranted = exactAlarmGranted,
+                onOpenExactAlarmSettings = {
+                    runCatching { exactAlarmSettings.launch(exactAlarmIntent()) }
+                },
                 onPickExportFolder = { folderPicker.launch(null) },
                 onPickStatement = { statementPicker.launch(STATEMENT_MIME_TYPES) },
             )
@@ -129,6 +139,17 @@ class MainActivity : ComponentActivity() {
     private fun openAccessibilitySettings() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
+
+    /**
+     * Системный экран выдачи точных будильников. На Android 12+ это
+     * «Будильники и напоминания», на более старых — карточка приложения.
+     */
+    private fun exactAlarmIntent(): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + packageName))
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName))
+        }
 
     private companion object {
         val STATEMENT_MIME_TYPES: Array<String> = arrayOf(
@@ -177,6 +198,8 @@ fun JarvisRoot(
     onCloseScreen: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onRequestShizuku: () -> Unit,
+    exactAlarmGranted: Boolean,
+    onOpenExactAlarmSettings: () -> Unit,
     onPickExportFolder: () -> Unit,
     onPickStatement: () -> Unit,
 ) {
@@ -264,6 +287,8 @@ fun JarvisRoot(
             },
             onOpenAccessibility = onOpenAccessibility,
             onRequestShizuku = onRequestShizuku,
+            exactAlarmGranted = exactAlarmGranted,
+            onOpenExactAlarmSettings = onOpenExactAlarmSettings,
         )
     }
 }
