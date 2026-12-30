@@ -107,6 +107,22 @@ class Stage2AppTest {
         override suspend fun search(query: String, chat: String?): TelegramResult<List<TelegramMessage>> =
             if (connected) TelegramResult.Ok(listOf(incoming).filter { it.text.contains(query) }) else no()
 
+        override suspend fun sendFile(chat: String?, name: String?): TelegramResult<TelegramMessage> =
+            if (connected) {
+                lastText = "Файл: " + (name ?: "файл")
+                TelegramResult.Ok(TelegramMessage(3L, 10L, chat ?: "Мама", "Я", lastText, 3_000L, outgoing = true))
+            } else {
+                no()
+            }
+
+        override suspend fun sendToChannel(channel: String?, text: String?): TelegramResult<TelegramMessage> =
+            if (connected) {
+                lastText = text ?: ""
+                TelegramResult.Ok(TelegramMessage(4L, 10L, channel ?: "Канал", "Я", lastText, 4_000L, outgoing = true))
+            } else {
+                no()
+            }
+
         override suspend fun revokeSession(): TelegramResult<String> {
             if (!connected) return no()
             connected = false

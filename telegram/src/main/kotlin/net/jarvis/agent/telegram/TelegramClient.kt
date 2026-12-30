@@ -65,6 +65,15 @@ interface TelegramClient {
 
     suspend fun search(query: String, chat: String?): TelegramResult<List<TelegramMessage>>
 
+    /**
+     * Отправить файл в чат (этап 3, §18): без чата — в последний открытый,
+     * без имени — последний файл на телефоне.
+     */
+    suspend fun sendFile(chat: String?, name: String?): TelegramResult<TelegramMessage>
+
+    /** Опубликовать сообщение в канале (этап 3, §3): канал по имени, текст как сказал владелец. */
+    suspend fun sendToChannel(channel: String?, text: String?): TelegramResult<TelegramMessage>
+
     /** Отзыв сеанса: агент теряет доступ к аккаунту. */
     suspend fun revokeSession(): TelegramResult<String>
 }
@@ -102,6 +111,10 @@ class NotConnectedTelegramClient(
     override suspend fun pin(chat: String?): TelegramResult<TelegramChat> = no()
 
     override suspend fun search(query: String, chat: String?): TelegramResult<List<TelegramMessage>> = no()
+
+    override suspend fun sendFile(chat: String?, name: String?): TelegramResult<TelegramMessage> = no()
+
+    override suspend fun sendToChannel(channel: String?, text: String?): TelegramResult<TelegramMessage> = no()
 
     override suspend fun revokeSession(): TelegramResult<String> = no()
 }

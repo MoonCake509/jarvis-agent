@@ -10,6 +10,8 @@ class FakeTelegramClient : TelegramClient {
     val chats = LinkedHashMap<String, TelegramChat>()
     val messages = mutableListOf<TelegramMessage>()
     val sent = mutableListOf<Pair<String, String>>()
+    val files = mutableListOf<Pair<String, String>>()
+    val channelPosts = mutableListOf<Pair<String, String>>()
     val marked = mutableListOf<String?>()
     var lastChat: String? = null
     private var nextId = 100L
@@ -128,6 +130,29 @@ class FakeTelegramClient : TelegramClient {
     override suspend fun search(query: String, chat: String?): TelegramResult<List<TelegramMessage>> {
         val found = messages.filter { it.text.contains(query, ignoreCase = true) }
         return guard(found)
+    }
+
+    override suspend fun sendFile(chat: String?, name: String?): TelegramResult<TelegramMessage> {
+        if (!connected()) return TelegramResult.NotConnected
+        val target = chatOf(chat) ?: return TelegramResult.NotFound(chat ?: "последний чат")
+        val fileName = name?.takeIf { it.isNotBlank() } ?: "файл"
+        val message = addMessage(target.title, "я", "Файл: " + fileName, outgoing = true, dateMillis = 4_000L)
+        files += target.title to fileName
+        return guard(message)
+    }
+
+    override suspend fun sendToChannel(channel: String?, text: String?): TelegramResult<TelegramMessage> {
+        if (!connected()) return TelegramResult.NotConnected
+        val title = channel?.takeIf { it.isNotBlank() }
+        val target = when {
+            title != null -> chats[title]
+            else -> chats.values.lastOrNull { it.kind == ChatKind.CHANNEL }
+        } ?: return TelegramResult.NotFound(title ?: "канал")
+        if (target.kind != ChatKind.CHANNEL) return TelegramResult.Failed("«" + target.title + "» — не канал")
+        val body = text?.takeIf { it.isNotBlank() } ?: return TelegramResult.Failed("не понял текст сообщения")
+        val message = addMessage(target.title, "я", body, outgoing = true, dateMillis = 5_000L)
+        channelPosts += target.title to body
+        return guard(message)
     }
 
     override suspend fun revokeSession(): TelegramResult<String> {

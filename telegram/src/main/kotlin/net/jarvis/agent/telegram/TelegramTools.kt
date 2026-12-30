@@ -43,6 +43,13 @@ internal fun <T> TelegramResult<T>.toToolResult(ok: (T) -> ToolResult): ToolResu
     )
 }
 
+/** Ответ без сеанса: без уточняющих вопросов и без выдумывания (ADR-036). */
+private fun notConnected(): ToolResult = ToolResult(
+    ok = false,
+    message = "Telegram не подключён: сеанс не авторизован на телефоне.",
+    failure = "not_connected",
+)
+
 private fun chatSuffix(args: Args): String {
     val chat = args.text("chat")?.trim()
     return if (chat.isNullOrEmpty()) "" else " в чате «" + chat + "»"
@@ -428,4 +435,107 @@ class TelegramRevokeSessionTool(private val client: TelegramClient) : Tool {
 
     /** Сеанс отозван — клиент больше не подключён. */
     override suspend fun verify(args: Args): Boolean = !client.connected()
+}
+
+/** «Отправь файл в чат Мама»: внешнее действие, уровень 3 (этап 3, §18). */
+class TelegramSendFileTool(private val client: TelegramClient) : Tool {
+
+    private var sentTitle: String = ""
+    private var sentText: String = ""
+
+    override val spec = ToolSpec(
+        id = "telegram.send_file",
+        title = "отправить файл в Telegram",
+        category = ToolCategory.CONNECT,
+        args = ArgsSchema.of(
+            ArgField("chat", ArgType.TEXT, required = false),
+            ArgField("name", ArgType.TEXT, required = false),
+        ),
+        level = { _, _ -> 3 },
+        offline = false,
+        allowedWhenLocked = false,
+        inverse = null,
+    )
+
+    override fun describe(args: Args): String {
+        val name = args.text("name")?.trim().orEmpty()
+        val file = if (name.isEmpty()) "файл" else "файл «" + name + "»"
+        return "отправить " + file + " в Telegram" + chatSuffix(args)
+    }
+
+    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
+        sentTitle = ""
+        sentText = ""
+        if (!client.connected()) return notConnected()
+        val chat = args.text("chat")?.trim()?.takeIf { it.isNotEmpty() }
+        val name = args.text("name")?.trim()?.takeIf { it.isNotEmpty() }
+        return client.sendFile(chat, name).toToolResult { message ->
+            sentTitle = message.chatTitle
+            sentText = message.text
+            ToolResult(
+                ok = true,
+                message = "Отправил файл в Telegram «" + message.chatTitle + "»: " + message.text + ".",
+                data = mapOf("chat" to message.chatTitle, "messageId" to message.id.toString()),
+            )
+        }
+    }
+
+    /** Проверяем по данным: последнее сообщение в чате — наше и с тем же файлом. */
+    override suspend fun verify(args: Args): Boolean {
+        if (!client.connected() || sentText.isEmpty()) return false
+        val last = client.lastMessage(sentTitle) as? TelegramResult.Ok ?: return false
+        return last.value.outgoing && last.value.text == sentText
+    }
+}
+
+/** «Отправь сообщение в канал Новости: привет»: публикация, уровень 3 (этап 3, §3). */
+class TelegramSendChannelTool(private val client: TelegramClient) : Tool {
+
+    private var postedTitle: String = ""
+    private var postedText: String = ""
+
+    override val spec = ToolSpec(
+        id = "telegram.send_channel",
+        title = "опубликовать сообщение в канале Telegram",
+        category = ToolCategory.CONNECT,
+        args = ArgsSchema.of(
+            ArgField("channel", ArgType.TEXT, required = false),
+            ArgField("text", ArgType.TEXT, required = false),
+        ),
+        level = { _, _ -> 3 },
+        offline = false,
+        allowedWhenLocked = false,
+        inverse = null,
+    )
+
+    override fun describe(args: Args): String {
+        val channel = args.text("channel")?.trim().orEmpty()
+        val where = if (channel.isEmpty()) "в канал Telegram" else "в канал Telegram «" + channel + "»"
+        val text = args.text("text")?.trim().orEmpty()
+        return if (text.isEmpty()) "опубликовать сообщение " + where else "опубликовать " + where + ": " + text
+    }
+
+    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
+        postedTitle = ""
+        postedText = ""
+        if (!client.connected()) return notConnected()
+        val channel = args.text("channel")?.trim()?.takeIf { it.isNotEmpty() }
+        val text = args.text("text")?.trim()?.takeIf { it.isNotEmpty() }
+        return client.sendToChannel(channel, text).toToolResult { message ->
+            postedTitle = message.chatTitle
+            postedText = message.text
+            ToolResult(
+                ok = true,
+                message = "Опубликовал в канале Telegram «" + message.chatTitle + "»: " + message.text + ".",
+                data = mapOf("channel" to message.chatTitle, "messageId" to message.id.toString()),
+            )
+        }
+    }
+
+    /** Проверяем по данным: последнее сообщение в канале — наше и с тем же текстом. */
+    override suspend fun verify(args: Args): Boolean {
+        if (!client.connected() || postedText.isEmpty()) return false
+        val last = client.lastMessage(postedTitle) as? TelegramResult.Ok ?: return false
+        return last.value.outgoing && last.value.text == postedText
+    }
 }
