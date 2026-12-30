@@ -4,6 +4,9 @@ package net.jarvis.agent.core
  * Описание инструмента (spec §5): идентификатор, схема аргументов,
  * уровень, который считается по аргументам и состоянию телефона,
  * работа без сети, доступ на заблокированном экране и инструмент отмены.
+ *
+ * title и category нужны команде «что ты умеешь»: она читает реестр,
+ * а не захардкоженный текст.
  */
 data class ToolSpec(
     val id: String,
@@ -12,6 +15,8 @@ data class ToolSpec(
     val offline: Boolean = true,
     val allowedWhenLocked: Boolean = false,
     val inverse: String? = null,
+    val title: String = id,
+    val category: String = ToolCategory.OTHER,
 )
 
 /** Что нужно выполнить, чтобы отменить действие. */
@@ -43,4 +48,20 @@ data class Clarification(val question: String, val options: List<String> = empty
 /** Инструмент, который отказывается выполняться без уточнения. */
 interface Clarifiable {
     suspend fun clarify(args: Args): Clarification?
+}
+
+/** Разделы каталога команд (spec-commands.md) для ответа «что ты умеешь». */
+object ToolCategory {
+    const val TIME = "время и календарь"
+    const val CONNECT = "связь"
+    const val DEVICE = "устройство"
+    const val SCREEN = "экран"
+    const val APPS = "приложения"
+    const val MEDIA = "медиа"
+    const val NAVIGATION = "навигация"
+    const val INFO = "информация"
+    const val NOTES = "заметки и задачи"
+    const val SECURITY = "безопасность"
+    const val AGENT = "управление агентом"
+    const val OTHER = "прочее"
 }

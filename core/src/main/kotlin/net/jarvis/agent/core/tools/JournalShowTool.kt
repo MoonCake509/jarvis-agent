@@ -6,6 +6,7 @@ import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ArgsSchema
 import net.jarvis.agent.core.Journal
 import net.jarvis.agent.core.Tool
+import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
 
@@ -19,6 +20,8 @@ class JournalShowTool(private val journal: Journal) : Tool {
         offline = true,
         allowedWhenLocked = false,
         inverse = null,
+        title = "журнал действий",
+        category = ToolCategory.SECURITY,
     )
 
     override fun describe(args: Args): String = "журнал действий"

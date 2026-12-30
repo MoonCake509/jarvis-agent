@@ -39,6 +39,8 @@ data class GateConfig(
     val minConfidence: Double = 0.75,
     val countdownMillis: Long = 3_000L,
     val yesWindowMillis: Long = 10_000L,
+    /** Строгий режим: обратимое действие уровня 1 тоже спрашивает подтверждение. */
+    val strict: Boolean = false,
 )
 
 /**
@@ -81,7 +83,9 @@ class Gate(
             return GateDecision.Refuse(RefuseReason.NEEDS_NETWORK, "Без сети эта команда не работает.")
         }
 
-        val level = tool.spec.level(intent.args, device).coerceIn(0, 3)
+        val raw = tool.spec.level(intent.args, device).coerceIn(0, 3)
+        val level = if (config.strict && raw == 1) 2 else raw
+        JarvisLog.d("gate", intent.toolId + ": уровень " + raw + (if (level != raw) " → строгий режим: " + level else ""))
         val description = tool.describe(intent.args)
 
         if (intent.proposedByAgent) {

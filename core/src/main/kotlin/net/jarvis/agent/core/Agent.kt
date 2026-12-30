@@ -10,6 +10,15 @@ sealed class Utterance {
     data class NotUnderstood(val utteranceId: String, val phrase: String, val confidence: Double) : Utterance()
     data class Clarify(val utteranceId: String, val phrase: String, val question: String, val confidence: Double) : Utterance()
     data class Meta(val utteranceId: String, val phrase: String, val kind: MetaKind) : Utterance()
+
+    /** Правка ожидающего действия: «Исправь: не Елена, а Ольга». */
+    data class Correction(
+        val utteranceId: String,
+        val phrase: String,
+        val from: String,
+        val to: String,
+        val confidence: Double = 1.0,
+    ) : Utterance()
 }
 
 sealed class AgentReply {
@@ -46,6 +55,7 @@ class Agent(
     private val gate: Gate = Gate(registry),
     private val ledger: UtteranceLedger = InMemoryUtteranceLedger(),
     private val undo: UndoStack = UndoStack(),
+    private val nameNormalizer: NameNormalizer = LowercaseNameNormalizer,
 ) {
 
     private var pending: PendingConfirmation? = null
@@ -81,6 +91,7 @@ class Agent(
             is Utterance.Clarify -> handleClarify(utterance, record)
             is Utterance.Meta -> handleMeta(utterance, record)
             is Utterance.Command -> handleCommand(utterance.intent, device, record)
+            is Utterance.Correction -> handleCorrection(utterance, device, record)
         }
     }
 
@@ -156,6 +167,62 @@ class Agent(
             }
             MetaKind.UNDO_LAST -> undoLast(u, record)
         }
+    }
+
+    /**
+     * Правка ожидающего действия. Выполняется ровно то, что прочитано после
+     * правки, и подтверждение запрашивается заново (ADR-011).
+     */
+    private suspend fun handleCorrection(
+        u: Utterance.Correction,
+        device: DeviceState,
+        record: Boolean,
+    ): AgentReply {
+        val p = pending
+        if (p == null) {
+            val message = "Нечего исправлять: сначала скажи команду."
+            writeRawJournal(u.utteranceId, u.phrase, "meta: исправить", u.confidence, 0, "исправление: нет ожидания", message, record)
+            return AgentReply.Nothing(message)
+        }
+        val corrected = correct(p.intent, u.from, u.to)
+        if (corrected == null) {
+            val message = "В этой команде нет «" + u.from + "». Скажи её заново."
+            writeRawJournal(u.utteranceId, u.phrase, "meta: исправить", u.confidence, 0, "исправление: не найдено", message, record)
+            return AgentReply.AskAgain(message, AskReason.AMBIGUOUS)
+        }
+        pending = null
+        JarvisLog.i("agent", "правка: " + p.intent.toolId + " «" + u.from + "» → «" + u.to + "»")
+        writeJournal(p.intent, p.request.level, "исправлено владельцем", "Было: " + p.request.prompt, p.record)
+        return runSteps(listOf(corrected) + p.remaining, device, record)
+    }
+
+    /** Заменяет текстовые аргументы, совпавшие с «откуда», и пересчитывает ключ имени. */
+    private fun correct(intent: Intent, from: String, to: String): Intent? {
+        if (from.isBlank() || to.isBlank()) return null
+        val updated = LinkedHashMap<String, ArgValue>()
+        var changed = false
+        for ((key, value) in intent.args.values) {
+            if (value is ArgValue.Text && matches(value.value, from)) {
+                updated[key] = ArgValue.Text(to)
+                changed = true
+            } else {
+                updated[key] = value
+            }
+        }
+        if (!changed) return null
+        val name = updated["name"]
+        if (name is ArgValue.Text && updated.containsKey("nameKey")) {
+            updated["nameKey"] = ArgValue.Text(nameNormalizer.canonical(name.value))
+        }
+        return intent.copy(
+            args = Args(updated),
+            phrase = intent.phrase + " (исправлено: " + to + ")",
+        )
+    }
+
+    private fun matches(value: String, from: String): Boolean {
+        if (value.equals(from, ignoreCase = true)) return true
+        return nameNormalizer.canonical(value) == nameNormalizer.canonical(from)
     }
 
     private suspend fun undoLast(u: Utterance.Meta, record: Boolean): AgentReply {
@@ -267,6 +334,7 @@ class Agent(
         val result = try {
             tool.execute(intent.args, intent.utteranceId)
         } catch (e: Exception) {
+            JarvisLog.e("agent", "исключение в " + intent.toolId, e)
             ToolResult(
                 ok = false,
                 message = "Не получилось выполнить: " + (e.message ?: e.javaClass.simpleName),
@@ -274,9 +342,11 @@ class Agent(
             )
         }
         if (!result.ok) {
+            JarvisLog.w("agent", "ошибка выполнения " + intent.toolId + ": " + result.message)
             writeJournal(intent, level, "ошибка выполнения", result.message, record)
             return AgentReply.Failed(result.message)
         }
+        JarvisLog.i("agent", "выполнено " + intent.toolId + " (уровень " + level + "): " + result.message)
 
         val verified = try {
             tool.verify(intent.args)

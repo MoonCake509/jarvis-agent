@@ -7,3 +7,8 @@ package net.jarvis.agent.core
 interface NameNormalizer {
     fun canonical(name: String): String
 }
+
+/** Запасной нормализатор: регистр и пробелы. Используется, пока разбор не подставил свой. */
+object LowercaseNameNormalizer : NameNormalizer {
+    override fun canonical(name: String): String = name.trim().lowercase().replace('ё', 'е')
+}
