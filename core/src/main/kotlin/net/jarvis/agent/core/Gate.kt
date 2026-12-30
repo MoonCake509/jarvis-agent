@@ -40,7 +40,8 @@ data class GateConfig(
     val countdownMillis: Long = 3_000L,
     val yesWindowMillis: Long = 10_000L,
     /** Строгий режим: обратимое действие уровня 1 тоже спрашивает подтверждение. */
-    val strict: Boolean = false,
+    /** Строгий режим включается настройкой на лету: гейт держит одну конфигурацию. */
+    var strict: Boolean = false,
 )
 
 /**
