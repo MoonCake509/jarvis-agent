@@ -28,3 +28,7 @@ include(":telegram")
 include(":llm")
 include(":server-api")
 include(":tools-server")
+
+// Этап 5: умный дом (spec §7) и синхронизация
+include(":tools-home")
+include(":sync")

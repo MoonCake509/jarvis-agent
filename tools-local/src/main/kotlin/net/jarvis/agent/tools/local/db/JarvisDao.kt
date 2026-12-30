@@ -2,6 +2,7 @@ package net.jarvis.agent.tools.local.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 
@@ -107,14 +108,35 @@ interface JarvisDao {
     @Query("SELECT * FROM lists WHERE name = :name")
     suspend fun listByName(name: String): ListEntity?
 
+    @Query("SELECT * FROM lists WHERE id = :id")
+    suspend fun list(id: Long): ListEntity?
+
     @Insert
     suspend fun insertList(entity: ListEntity): Long
+
+    @Update
+    suspend fun updateList(entity: ListEntity): Int
 
     @Query("DELETE FROM lists WHERE name = :name")
     suspend fun deleteList(name: String): Int
 
+    @Query("DELETE FROM lists WHERE id = :id")
+    suspend fun deleteListById(id: Long): Int
+
     @Insert
     suspend fun insertJournal(entity: JournalEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertJournal(entity: JournalEntity)
+
+    @Query("SELECT * FROM journal WHERE id = :id")
+    suspend fun journalEntry(id: Long): JournalEntity?
+
+    @Query("SELECT id FROM journal ORDER BY id")
+    suspend fun journalIds(): List<Long>
+
+    @Query("DELETE FROM journal WHERE id = :id")
+    suspend fun deleteJournal(id: Long): Int
 
     @Query("SELECT * FROM journal ORDER BY id DESC LIMIT :limit")
     suspend fun recentJournal(limit: Int): List<JournalEntity>
@@ -130,4 +152,24 @@ interface JarvisDao {
 
     @Query("DELETE FROM journal WHERE utteranceId = :utteranceId")
     suspend fun deleteJournalByUtterance(utteranceId: String): Int
+
+    // --- метки синхронизации (sync v2) ---
+
+    @Query("SELECT * FROM sync_meta WHERE type = :type AND localId = :localId")
+    suspend fun syncMeta(type: String, localId: Long): SyncMetaEntity?
+
+    @Query("SELECT * FROM sync_meta WHERE remoteId = :remoteId")
+    suspend fun syncMetaByRemote(remoteId: String): SyncMetaEntity?
+
+    @Query("SELECT * FROM sync_meta WHERE type = :type ORDER BY localId")
+    suspend fun syncMetaByType(type: String): List<SyncMetaEntity>
+
+    @Query("SELECT * FROM sync_meta WHERE dirty = 1 ORDER BY localUpdatedAtMillis ASC, type ASC, localId ASC LIMIT :limit")
+    suspend fun dirtySyncMeta(limit: Int): List<SyncMetaEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSyncMeta(entity: SyncMetaEntity)
+
+    @Query("DELETE FROM sync_meta WHERE type = :type AND localId = :localId")
+    suspend fun deleteSyncMeta(type: String, localId: Long)
 }

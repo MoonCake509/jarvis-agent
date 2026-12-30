@@ -1,7 +1,11 @@
 package net.jarvis.agent.tools.local.db
 
+import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.Journal
 import net.jarvis.agent.core.JournalEntry
+import net.jarvis.agent.core.SystemClock
+import net.jarvis.agent.sync.SyncDevice
+import net.jarvis.agent.sync.SyncEntityType
 import net.jarvis.agent.tools.local.Alarm
 import net.jarvis.agent.tools.local.ListItem
 import net.jarvis.agent.tools.local.LocalStore
@@ -10,7 +14,20 @@ import net.jarvis.agent.tools.local.Reminder
 import net.jarvis.agent.tools.local.TaskItem
 import net.jarvis.agent.tools.local.TimerItem
 
-class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
+/**
+ * Room-хранилище локальных данных. Каждое изменение синхронизируемых таблиц
+ * помечается в sync_meta (dirty = true, время из clock): заметки, напоминания,
+ * будильники, задачи, пункты списков, списки и журнал. Удаление строки оставляет
+ * tombstone в sync_meta. Таймеры не синхронизируются — их не помечаем.
+ * Параметры clock и deviceId необязательные, чтобы прежний вызов RoomLocalStore(dao) работал.
+ */
+class RoomLocalStore(
+    private val dao: JarvisDao,
+    private val clock: Clock = SystemClock,
+    private val deviceId: String = SyncDevice.DEFAULT_ID,
+) : LocalStore {
+
+    private val sync = SyncMarker(dao, clock, deviceId)
 
     override suspend fun alarms(): List<Alarm> = dao.alarms().map { it.toModel() }
 
@@ -18,12 +35,21 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun addAlarm(alarm: Alarm): Alarm {
         val id = dao.insertAlarm(alarm.toEntity())
+        sync.markDirty(SyncEntityType.ALARM, id)
         return alarm.copy(id = id)
     }
 
-    override suspend fun updateAlarm(alarm: Alarm): Boolean = dao.updateAlarm(alarm.toEntity()) > 0
+    override suspend fun updateAlarm(alarm: Alarm): Boolean {
+        val changed = dao.updateAlarm(alarm.toEntity()) > 0
+        if (changed) sync.markDirty(SyncEntityType.ALARM, alarm.id)
+        return changed
+    }
 
-    override suspend fun removeAlarm(id: Long): Boolean = dao.deleteAlarm(id) > 0
+    override suspend fun removeAlarm(id: Long): Boolean {
+        val removed = dao.deleteAlarm(id) > 0
+        if (removed) sync.markDeleted(SyncEntityType.ALARM, id)
+        return removed
+    }
 
     override suspend fun timers(): List<TimerItem> = dao.timers().map { it.toModel() }
 
@@ -42,12 +68,21 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun addReminder(reminder: Reminder): Reminder {
         val id = dao.insertReminder(reminder.toEntity())
+        sync.markDirty(SyncEntityType.REMINDER, id)
         return reminder.copy(id = id)
     }
 
-    override suspend fun updateReminder(reminder: Reminder): Boolean = dao.updateReminder(reminder.toEntity()) > 0
+    override suspend fun updateReminder(reminder: Reminder): Boolean {
+        val changed = dao.updateReminder(reminder.toEntity()) > 0
+        if (changed) sync.markDirty(SyncEntityType.REMINDER, reminder.id)
+        return changed
+    }
 
-    override suspend fun removeReminder(id: Long): Boolean = dao.deleteReminder(id) > 0
+    override suspend fun removeReminder(id: Long): Boolean {
+        val removed = dao.deleteReminder(id) > 0
+        if (removed) sync.markDeleted(SyncEntityType.REMINDER, id)
+        return removed
+    }
 
     override suspend fun notes(): List<Note> = dao.notes().map { it.toModel() }
 
@@ -55,12 +90,21 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun addNote(note: Note): Note {
         val id = dao.insertNote(note.toEntity())
+        sync.markDirty(SyncEntityType.NOTE, id)
         return note.copy(id = id)
     }
 
-    override suspend fun updateNote(note: Note): Boolean = dao.updateNote(note.toEntity()) > 0
+    override suspend fun updateNote(note: Note): Boolean {
+        val changed = dao.updateNote(note.toEntity()) > 0
+        if (changed) sync.markDirty(SyncEntityType.NOTE, note.id)
+        return changed
+    }
 
-    override suspend fun removeNote(id: Long): Boolean = dao.deleteNote(id) > 0
+    override suspend fun removeNote(id: Long): Boolean {
+        val removed = dao.deleteNote(id) > 0
+        if (removed) sync.markDeleted(SyncEntityType.NOTE, id)
+        return removed
+    }
 
     override suspend fun tasks(): List<TaskItem> = dao.tasks().map { it.toModel() }
 
@@ -68,12 +112,21 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun addTask(task: TaskItem): TaskItem {
         val id = dao.insertTask(task.toEntity())
+        sync.markDirty(SyncEntityType.TASK, id)
         return task.copy(id = id)
     }
 
-    override suspend fun updateTask(task: TaskItem): Boolean = dao.updateTask(task.toEntity()) > 0
+    override suspend fun updateTask(task: TaskItem): Boolean {
+        val changed = dao.updateTask(task.toEntity()) > 0
+        if (changed) sync.markDirty(SyncEntityType.TASK, task.id)
+        return changed
+    }
 
-    override suspend fun removeTask(id: Long): Boolean = dao.deleteTask(id) > 0
+    override suspend fun removeTask(id: Long): Boolean {
+        val removed = dao.deleteTask(id) > 0
+        if (removed) sync.markDeleted(SyncEntityType.TASK, id)
+        return removed
+    }
 
     override suspend fun listItems(listName: String): List<ListItem> = dao.listItems(listName).map { it.toModel() }
 
@@ -83,14 +136,31 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
 
     override suspend fun addListItem(item: ListItem): ListItem {
         val id = dao.insertListItem(item.toEntity())
+        sync.markDirty(SyncEntityType.LIST, id)
         return item.copy(id = id)
     }
 
-    override suspend fun updateListItem(item: ListItem): Boolean = dao.updateListItem(item.toEntity()) > 0
+    override suspend fun updateListItem(item: ListItem): Boolean {
+        val changed = dao.updateListItem(item.toEntity()) > 0
+        if (changed) sync.markDirty(SyncEntityType.LIST, item.id)
+        return changed
+    }
 
-    override suspend fun removeListItem(id: Long): Boolean = dao.deleteListItem(id) > 0
+    override suspend fun removeListItem(id: Long): Boolean {
+        val removed = dao.deleteListItem(id) > 0
+        if (removed) sync.markDeleted(SyncEntityType.LIST, id)
+        return removed
+    }
 
-    override suspend fun clearList(listName: String): Int = dao.clearList(listName)
+    override suspend fun clearList(listName: String): Int {
+        // Сначала запоминаем состав списка: каждый удалённый пункт — отдельный tombstone.
+        val items = dao.listItems(listName)
+        val cleared = dao.clearList(listName)
+        if (cleared > 0) {
+            for (item in items) sync.markDeleted(SyncEntityType.LIST, item.id)
+        }
+        return cleared
+    }
 
     override suspend fun listNames(): List<String> {
         val created = dao.lists().map { it.name }
@@ -102,7 +172,9 @@ class RoomLocalStore(private val dao: JarvisDao) : LocalStore {
         if (name.isBlank()) return false
         if (dao.listByName(name) != null) return false
         if (dao.listItems(name).isNotEmpty()) return false
-        dao.insertList(ListEntity(id = 0L, name = name, createdAtMillis = 0L))
+        val id = dao.insertList(ListEntity(id = 0L, name = name, createdAtMillis = 0L))
+        // Заголовок списка хранится в типе list под отрицательным localId.
+        sync.markDirty(SyncEntityType.LIST, SyncLocalIds.listHeader(id))
         return true
     }
 }
@@ -202,7 +274,13 @@ private fun ListItem.toEntity() = ListItemEntity(
 )
 
 /** Журнал действий агента в той же базе, что и локальные данные. */
-class RoomJournal(private val dao: JarvisDao) : Journal {
+class RoomJournal(
+    private val dao: JarvisDao,
+    private val clock: Clock = SystemClock,
+    private val deviceId: String = SyncDevice.DEFAULT_ID,
+) : Journal {
+
+    private val sync = SyncMarker(dao, clock, deviceId)
 
     override suspend fun record(entry: JournalEntry): JournalEntry {
         val id = dao.insertJournal(
@@ -218,6 +296,8 @@ class RoomJournal(private val dao: JarvisDao) : Journal {
                 result = entry.result,
             ),
         )
+        // Журнал только пополняется: каждая запись — новая синхронизируемая строка.
+        sync.markDirty(SyncEntityType.JOURNAL, id)
         return entry.copy(id = id)
     }
 
@@ -229,6 +309,8 @@ class RoomJournal(private val dao: JarvisDao) : Journal {
         val last = dao.lastForeignJournal(exceptUtteranceId) ?: return emptyList()
         val removed = dao.journalByUtterance(last.utteranceId).map { it.toEntry() }
         dao.deleteJournalByUtterance(last.utteranceId)
+        // Забытые записи тоже удаляются на сервере и других устройствах — tombstone.
+        for (entry in removed) sync.markDeleted(SyncEntityType.JOURNAL, entry.id)
         return removed
     }
 }

@@ -24,6 +24,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // Метки синхронизации и локальный порт sync живут в :sync (блок 6).
+    implementation(project(":sync"))
     // База — публичный тип модуля: потребителю нужен Room в classpath.
     api(libs.androidx.room.runtime)
     api(libs.androidx.room.ktx)

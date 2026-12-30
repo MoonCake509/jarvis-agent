@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ListItemEntity::class,
         ListEntity::class,
         JournalEntity::class,
+        SyncMetaEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class JarvisDatabase : RoomDatabase() {
@@ -39,9 +40,17 @@ abstract class JarvisDatabase : RoomDatabase() {
             }
         }
 
+        /** Блок 6: метки синхронизации; существующие строки получают метки при первом pending. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(JarvisSchema.CREATE_SYNC_META)
+                db.execSQL(JarvisSchema.CREATE_SYNC_META_INDEX)
+            }
+        }
+
         fun build(context: Context): JarvisDatabase =
             Room.databaseBuilder(context.applicationContext, JarvisDatabase::class.java, "jarvis.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }
