@@ -149,3 +149,47 @@ class ReminderCancelTool(
         return store.reminders().filter { !it.done }.sortedBy { it.triggerAtMillis }
     }
 }
+
+/** «Покажи напоминания»: список активных напоминаний по времени. */
+class ReminderListTool(
+    private val store: LocalStore,
+    private val clock: Clock = SystemClock,
+) : Tool {
+
+    override val spec = ToolSpec(
+        id = "reminder.list",
+        title = "показать напоминания",
+        category = ToolCategory.TIME,
+        args = ArgsSchema.EMPTY,
+        level = { _, _ -> 0 },
+        offline = true,
+        allowedWhenLocked = false,
+        inverse = null,
+    )
+
+    override fun describe(args: Args): String = "список напоминаний"
+
+    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
+        val reminders = store.reminders().filter { !it.done }.sortedBy { it.triggerAtMillis }
+        if (reminders.isEmpty()) return ToolResult(ok = true, message = "Напоминаний нет.")
+        val now = at(clock.nowMillis())
+        val text = reminders.joinToString("; ") { reminder ->
+            reminder.text + " — " + TimeFormat.dateTime(at(reminder.triggerAtMillis), now)
+        }
+        return ToolResult(
+            ok = true,
+            message = "Напоминания: " + text + ".",
+            data = mapOf("count" to reminders.size.toString()),
+        )
+    }
+
+    override suspend fun verify(args: Args): Boolean = try {
+        store.reminders()
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun at(millis: Long): LocalDateTime =
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault())
+}

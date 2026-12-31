@@ -32,6 +32,12 @@ interface BatteryReader {
 interface VolumeController {
     fun percent(stream: String): Int
     fun setPercent(stream: String, percent: Int): SystemResult
+
+    /**
+     * Какой процент получится после округления системой до её шагов громкости.
+     * По умолчанию — ровно запрошенный: двойники и потоки без шагов не искажают.
+     */
+    fun quantized(stream: String, percent: Int): Int = percent
 }
 
 interface WifiController {

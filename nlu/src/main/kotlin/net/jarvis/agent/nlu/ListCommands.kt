@@ -10,6 +10,9 @@ internal object ListCommands {
     private val clear = Regex("^(?:очисти|удали|сотри|сбрось)\\s+список\\s+(\\S+)$")
     private val create = Regex("^(?:создай|заведи|сделай|новый)\\s+список\\s+(.+)$")
 
+    /** «Список напоминаний» и «список таймеров» — это не пользовательские списки, а их показ. */
+    private val reservedNames = setOf("напоминаний", "напоминания", "таймеров", "таймеры")
+
     fun match(c: Ctx): ParseResult? {
         addTo.find(c.text)?.let { match ->
             return c.command(
@@ -30,7 +33,7 @@ internal object ListCommands {
             )
         }
         val showMatch = show.find(c.text) ?: showBare.find(c.text)
-        if (showMatch != null) {
+        if (showMatch != null && showMatch.groupValues[1] !in reservedNames) {
             return c.command("list.show", mapOf("listName" to Slot.Text(ListNames.canonical(showMatch.groupValues[1]))))
         }
         clear.find(c.text)?.let { match ->

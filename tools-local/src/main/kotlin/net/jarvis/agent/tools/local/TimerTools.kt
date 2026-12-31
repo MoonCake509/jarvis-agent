@@ -43,6 +43,18 @@ class TimerCreateTool(
         val duration = args.number("durationMillis")
             ?: return ToolResult(ok = false, message = "Не понял длительность таймера.")
         if (duration <= 0L) return ToolResult(ok = false, message = "Длительность должна быть больше нуля.")
+        val label = args.text("label") ?: ""
+        val running = store.timers().firstOrNull {
+            it.active && it.durationMillis == duration && it.label == label
+        }
+        if (running != null) {
+            // Такой таймер уже идёт: второй не создаём, отвечаем «Уже сделал».
+            return ToolResult(
+                ok = true,
+                message = "Таймер на " + TimeFormat.duration(duration) + " уже идёт.",
+                alreadyDone = true,
+            )
+        }
         exactAlarmBlock(scheduler)?.let { return it }
         val now = clock.nowMillis()
         val created = store.addTimer(
@@ -50,7 +62,7 @@ class TimerCreateTool(
                 durationMillis = duration,
                 startedAtMillis = now,
                 endsAtMillis = now + duration,
-                label = args.text("label") ?: "",
+                label = label,
             ),
         )
         val refusal = scheduleRefusal(scheduler.scheduleTimer(created))
@@ -124,5 +136,40 @@ class TimerCancelTool(
         val id = args.number("id")
         if (id != null) return listOfNotNull(store.timer(id)?.takeIf { it.active })
         return store.timers().filter { it.active }
+    }
+}
+
+/** «Покажи таймеры» / «Таймеры»: список идущих таймеров. */
+class TimerListTool(private val store: LocalStore) : Tool {
+
+    override val spec = ToolSpec(
+        id = "timer.list",
+        title = "показать таймеры",
+        category = ToolCategory.TIME,
+        args = ArgsSchema.EMPTY,
+        level = { _, _ -> 0 },
+        offline = true,
+        allowedWhenLocked = true,
+        inverse = null,
+    )
+
+    override fun describe(args: Args): String = "список таймеров"
+
+    override suspend fun execute(args: Args, utteranceId: String): ToolResult {
+        val timers = store.timers().filter { it.active }.sortedBy { it.endsAtMillis }
+        if (timers.isEmpty()) return ToolResult(ok = true, message = "Таймеров нет.")
+        val text = timers.joinToString(", ") { TimeFormat.duration(it.durationMillis) }
+        return ToolResult(
+            ok = true,
+            message = "Таймеры: " + text + ".",
+            data = mapOf("count" to timers.size.toString()),
+        )
+    }
+
+    override suspend fun verify(args: Args): Boolean = try {
+        store.timers()
+        true
+    } catch (e: Exception) {
+        false
     }
 }

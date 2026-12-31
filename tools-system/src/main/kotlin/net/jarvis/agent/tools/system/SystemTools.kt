@@ -216,7 +216,10 @@ class VolumeTool(private val controller: VolumeController) : Tool, Clarifiable {
     override suspend fun verify(args: Args): Boolean {
         val stream = args.text("stream") ?: VolumeStreams.RING
         val target = expected[stream] ?: return false
-        return abs(controller.percent(stream) - target) <= 1
+        // Система округляет процент до шагов потока (например, 50% звонка — это 4 из 7,
+        // то есть 57%): сверяем с тем, что реально получится после такого округления.
+        val actual = controller.quantized(stream, target)
+        return abs(controller.percent(stream) - actual) <= 1
     }
 }
 

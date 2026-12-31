@@ -17,7 +17,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         "поставь", "установи", "заведи", "создай", "добавь", "включи", "выключи", "отключи", "покажи",
         "отмени", "останови", "убери", "напомни", "запиши", "сохрани", "удали", "сотри", "позвони",
         "набери", "сделай", "сними", "открой", "выведи", "прибавь", "увеличь", "убавь", "уменьши",
-        "сколько", "какой", "какая", "какие", "что", "не", "таймер", "будильник", "будильники",
+        "сколько", "какой", "какая", "какие", "что", "не", "таймер", "таймеры", "будильник", "будильники",
         "заметка", "заметку", "заметки", "отмена", "стоп", "подожди", "да", "нет", "ага", "угу",
         "верно", "подтверждаю", "делай", "давай", "хорошо", "верни", "громче", "тише", "фонарик",
         "ответь", "сбрось", "отклони", "отбей", "прими", "возьми",
@@ -49,7 +49,11 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
 
     private val timerCancel = Regex("^(?:отмени|останови|выключи|убери|сбрось)\\s+(?:все\\s+)?таймер(?:ы|ов)?(?:\\s|$)(.*)$")
     private val timerCreate = Regex("^(?:поставь|запусти|включи|создай|добавь)?\\s*таймер\\s+на\\s+(.+)$")
-    private val timerBare = Regex("^таймер(?:ы|ов)?$")
+    private val timerList = Regex(
+        "^(?:(?:покажи|выведи|какие|открой|назови)\\s+(?:у\\s+меня\\s+)?(?:мои\\s+|все\\s+)?(?:список\\s+)?таймер(?:ы|ов)?" +
+            "|(?:мои|все)\\s+таймеры|список\\s+таймеров|таймеры|таймеров)$",
+    )
+    private val timerBare = Regex("^таймер$")
 
     private val reminder = Regex("^напомни(?:\\s|$)(.*)$")
 
@@ -64,12 +68,12 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
     private val screenshot = Regex("^(?:сделай|сними|сохрани|сфотографируй)\\s+скриншот(?:\\s|$)(.*)$")
     private val journal = Regex("^(?:покажи|открой|выведи)\\s+журнал(?:\\s|$)(.*)$")
 
-    private val volumePercent = Regex("^(?:установи|поставь|сделай)\\s+громкост\\S*\\s+(?:звонка\\s+|музыки\\s+|будильника\\s+)?(?:на\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
+    private val volumePercent = Regex("^(?:(?:установи|поставь|сделай)\\s+)?громкост\\S*\\s+(?:звонка\\s+|музыки\\s+|будильника\\s+)?(?:на\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
     private val volumeUp = Regex("^(?:прибавь|увеличь|громче)\\s+громкост.*$")
     private val volumeDown = Regex("^(?:убавь|уменьши|тише)\\s+громкост.*$")
     private val volumeMute = Regex("^выключи\\s+звук.*$")
 
-    private val brightnessPercent = Regex("^(?:установи|поставь|сделай|уменьши|увеличь|прибавь|убавь)\\s+яркост\\S*\\s+(?:на\\s+|до\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
+    private val brightnessPercent = Regex("^(?:(?:установи|поставь|сделай|уменьши|увеличь|прибавь|убавь)\\s+)?яркост\\S*\\s+(?:на\\s+|до\\s+)?(\\d+)\\s*(?:процент\\S*)?.*$")
     private val brightnessUp = Regex("^(?:прибавь|увеличь)\\s+яркост.*$")
     private val brightnessDown = Regex("^(?:убавь|уменьши)\\s+яркост.*$")
 
@@ -221,6 +225,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             if (c.text.contains("все")) slots["all"] = Slot.Flag(true)
             return c.command("timer.cancel", slots)
         }
+        if (timerList.matches(c.text)) return c.command("timer.list", emptyMap())
         if (c.text.contains("таймер")) {
             val relative = RelativeTimeParser.scan(c.tokens)
             if (relative != null) {

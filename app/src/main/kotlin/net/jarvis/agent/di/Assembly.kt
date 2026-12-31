@@ -76,6 +76,7 @@ import net.jarvis.agent.tools.local.NoteRestoreTool
 import net.jarvis.agent.tools.local.NoteSearchTool
 import net.jarvis.agent.tools.local.ReminderCancelTool
 import net.jarvis.agent.tools.local.ReminderCreateTool
+import net.jarvis.agent.tools.local.ReminderListTool
 import net.jarvis.agent.tools.local.ReminderSnoozeTool
 import net.jarvis.agent.tools.local.TaskAddTool
 import net.jarvis.agent.tools.local.TaskDeleteTool
@@ -84,6 +85,7 @@ import net.jarvis.agent.tools.local.TaskListTool
 import net.jarvis.agent.tools.local.TaskRescheduleTool
 import net.jarvis.agent.tools.local.TimerCancelTool
 import net.jarvis.agent.tools.local.TimerCreateTool
+import net.jarvis.agent.tools.local.TimerListTool
 import net.jarvis.agent.tools.system.AndroidVersionTool
 import net.jarvis.agent.tools.system.AtmTool
 import net.jarvis.agent.tools.system.ConnectedDevicesReader
@@ -253,8 +255,10 @@ fun buildRegistry(
     registry.register(AlarmRemoveTool(store, scheduler))
     registry.register(TimerCreateTool(store, scheduler, clock))
     registry.register(TimerCancelTool(store, scheduler))
+    registry.register(TimerListTool(store))
     registry.register(ReminderCreateTool(store, scheduler, clock))
     registry.register(ReminderCancelTool(store, scheduler, clock))
+    registry.register(ReminderListTool(store, clock))
     registry.register(NoteCreateTool(store, clock))
     registry.register(NoteDeleteTool(store, clock))
     registry.register(FlashlightTool(flashlight))

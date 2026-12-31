@@ -10,7 +10,14 @@ internal object ReminderCommands {
     /** «Отмени напоминание»: какое именно — агент выберет сам или переспросит. */
     private val cancel = Regex("^(?:отмени|убери|удали|сотри)\\s+(все\\s+)?напоминани(?:я|е|ю|й)$")
 
+    /** «Покажи напоминания»: список активных напоминаний по времени (не геозоны). */
+    private val list = Regex(
+        "^(?:(?:покажи|выведи|какие|открой|назови)\\s+(?:у\\s+меня\\s+)?(?:мои\\s+|все\\s+)?(?:список\\s+)?напоминани(?:я|й|е)" +
+            "|(?:мои|все)\\s+напоминания|список\\s+напоминаний|напоминания)$",
+    )
+
     fun match(c: Ctx): ParseResult? {
+        if (list.matches(c.text)) return c.command("reminder.list", emptyMap())
         val cancelMatch = cancel.find(c.text)
         if (cancelMatch != null) {
             val all = cancelMatch.groupValues[1].isNotBlank()

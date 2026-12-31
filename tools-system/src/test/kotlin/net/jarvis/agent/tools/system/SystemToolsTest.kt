@@ -86,6 +86,25 @@ class FakeRotation(
     override fun isEnabled(): Boolean = enabled
 }
 
+/** Громкость с шагами потока, как у AudioManager: например, 7 ступеней звонка или 15 ступеней музыки. */
+class QuantizedVolume(private val max: Int, startIndex: Int = 0) : VolumeController {
+    private var index: Int = startIndex
+
+    fun index(): Int = index
+
+    override fun percent(stream: String): Int = (index * 100 + max / 2) / max
+
+    override fun setPercent(stream: String, percent: Int): SystemResult {
+        index = (percent.coerceIn(0, 100) * max + 50) / 100
+        return SystemResult.Applied
+    }
+
+    override fun quantized(stream: String, percent: Int): Int {
+        val steps = (percent.coerceIn(0, 100) * max + 50) / 100
+        return (steps * 100 + max / 2) / max
+    }
+}
+
 class SystemToolsTest {
 
     private fun flag(name: String, value: Boolean): Args = Args.of(name to ArgValue.Flag(value))
@@ -305,6 +324,34 @@ class SystemToolsTest {
             controller.setPercent(VolumeStreams.RING, 20)
 
             assertFalse(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun volumeVerifyAcceptsSystemRounding() {
+        runBlocking {
+            // Звонок: 7 ступеней, просьба «50 процентов» — это 4 из 7, то есть 57%.
+            val ring = QuantizedVolume(max = 7)
+            val ringTool = VolumeTool(ring)
+            val ringArgs = Args.of(
+                "percent" to ArgValue.Number(50L),
+                "stream" to ArgValue.Text(VolumeStreams.RING),
+            )
+            ringTool.execute(ringArgs, "u1")
+            assertEquals(4, ring.index())
+            assertEquals(57, ring.percent(VolumeStreams.RING))
+            assertTrue(ringTool.verify(ringArgs))
+
+            // Музыка: 15 ступеней, «30 процентов» — это 5 из 15, то есть 33%.
+            val music = QuantizedVolume(max = 15, startIndex = 5)
+            val musicTool = VolumeTool(music)
+            val musicArgs = Args.of(
+                "percent" to ArgValue.Number(30L),
+                "stream" to ArgValue.Text(VolumeStreams.MUSIC),
+            )
+            musicTool.execute(musicArgs, "u2")
+            assertEquals(33, music.percent(VolumeStreams.MUSIC))
+            assertTrue(musicTool.verify(musicArgs))
         }
     }
 

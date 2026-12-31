@@ -131,6 +131,20 @@ class AndroidVolumeController(context: Context) : VolumeController {
             SystemResult.Failed(e.message ?: e.javaClass.simpleName)
         }
     }
+
+    /** Тот же шаг, что и в setPercent: какой процент вернёт percent() после округления. */
+    override fun quantized(stream: String, percent: Int): Int {
+        val manager = audio ?: return percent
+        return try {
+            val type = streamType(stream)
+            val max = manager.getStreamMaxVolume(type)
+            if (max <= 0) return percent
+            val index = (percent.coerceIn(0, 100) * max + 50) / 100
+            (index * 100 + max / 2) / max
+        } catch (e: Exception) {
+            percent
+        }
+    }
 }
 
 /** Яркость экрана через Settings.System (нужно WRITE_SETTINGS). */

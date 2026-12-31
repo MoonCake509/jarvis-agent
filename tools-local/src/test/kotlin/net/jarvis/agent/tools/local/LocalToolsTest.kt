@@ -301,6 +301,45 @@ class LocalToolsTest {
     }
 
     @Test
+    fun timerCreateDoesNotDuplicateRunningTimer() {
+        runBlocking {
+            val tool = TimerCreateTool(store, scheduler, clock)
+            val args = Args.of("durationMillis" to ArgValue.Number(15L * 60_000L))
+
+            tool.execute(args, "u1")
+            val second = tool.execute(args, "u2")
+
+            assertTrue(second.ok)
+            assertTrue(second.alreadyDone)
+            assertTrue(second.message.contains("уже идёт"))
+            assertNull(second.inverse)
+            assertEquals(1, store.timers().size)
+            assertEquals(1, scheduler.timers.size)
+        }
+    }
+
+    @Test
+    fun timerListShowsRunningAndEmpty() {
+        runBlocking {
+            val list = TimerListTool(store)
+            val empty = list.execute(Args.EMPTY, "u1")
+            assertTrue(empty.ok)
+            assertTrue(empty.message.contains("Таймеров нет"))
+
+            store.addTimer(TimerItem(durationMillis = 15L * 60_000L, startedAtMillis = 0L, endsAtMillis = 15L * 60_000L))
+            store.addTimer(TimerItem(durationMillis = 60_000L, startedAtMillis = 0L, endsAtMillis = 60_000L))
+            store.addTimer(TimerItem(durationMillis = 300_000L, startedAtMillis = 0L, endsAtMillis = 300_000L, active = false))
+
+            val result = list.execute(Args.EMPTY, "u2")
+            assertTrue(result.ok)
+            assertEquals("Таймеры: 1 минуту, 15 минут.", result.message)
+            assertEquals(0, list.spec.level(Args.EMPTY, net.jarvis.agent.core.DeviceState()))
+            assertTrue(list.spec.allowedWhenLocked)
+            assertTrue(list.verify(Args.EMPTY))
+        }
+    }
+
+    @Test
     fun timerCancelCancelsSingleTimer() {
         runBlocking {
             val created = store.addTimer(
@@ -362,6 +401,30 @@ class LocalToolsTest {
             assertTrue(result.message.contains("позвонить маме"))
             assertEquals(1, scheduler.reminders.size)
             assertTrue(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun reminderListShowsActiveInOrder() {
+        runBlocking {
+            val tool = ReminderListTool(store, clock)
+            val empty = tool.execute(Args.EMPTY, "u1")
+            assertTrue(empty.ok)
+            assertTrue(empty.message.contains("Напоминаний нет"))
+
+            val at = tomorrow.atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            store.addReminder(Reminder(triggerAtMillis = at + 3_600_000L, text = "купить хлеб", createdAtMillis = 0L))
+            store.addReminder(Reminder(triggerAtMillis = at, text = "позвонить маме", createdAtMillis = 0L))
+            store.addReminder(Reminder(triggerAtMillis = at, text = "старое", createdAtMillis = 0L, done = true))
+
+            val result = tool.execute(Args.EMPTY, "u2")
+            assertTrue(result.ok)
+            assertEquals(
+                "Напоминания: позвонить маме — завтра в 10:00; купить хлеб — завтра в 11:00.",
+                result.message,
+            )
+            assertEquals(0, tool.spec.level(Args.EMPTY, net.jarvis.agent.core.DeviceState()))
+            assertTrue(tool.verify(Args.EMPTY))
         }
     }
 
@@ -445,6 +508,14 @@ class LocalToolsTest {
             assertEquals("купить хлеб", store.notes()[0].text)
             assertTrue(tool.verify(args))
         }
+    }
+
+    @Test
+    fun noteDeleteDescribeMatchesPlural() {
+        val tool = NoteDeleteTool(store, clock)
+        assertEquals("удалить заметку", tool.describe(Args.EMPTY))
+        assertEquals("удалить все заметки", tool.describe(Args.of("all" to ArgValue.Flag(true))))
+        assertEquals("удалить заметку про хлеб", tool.describe(Args.of("selector" to ArgValue.Text("хлеб"))))
     }
 
     @Test

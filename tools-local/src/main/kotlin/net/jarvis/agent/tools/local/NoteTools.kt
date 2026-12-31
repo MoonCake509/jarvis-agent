@@ -80,6 +80,7 @@ class NoteDeleteTool(
     )
 
     override fun describe(args: Args): String {
+        if (args.flag("all") == true) return "удалить все заметки"
         val selector = args.text("selector")
         return if (selector != null) "удалить заметку про " + selector else "удалить заметку"
     }

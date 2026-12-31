@@ -31,20 +31,26 @@ class BridgeClarificationResolver(private val nlu: Nlu) : ClarificationResolver 
         nowMillis: Long,
     ): ClarificationOutcome {
         val parsed = nlu.parse(phrase)
-        if (parsed is ParseResult.Command && !startsWithInfinitive(phrase)) {
-            return ClarificationOutcome.NewCommand
-        }
-        if (pending.options.isNotEmpty()) {
-            val choice = ClarificationParser.choose(
+        val choice = if (pending.options.isNotEmpty()) {
+            ClarificationParser.choose(
                 phrase,
                 pending.options,
                 pending.optionIds,
                 pending.allowAll,
             )
-                ?: return ClarificationOutcome.Rejected(pending.question)
-            val args = when (choice) {
+        } else {
+            null
+        }
+        if (parsed is ParseResult.Command && !startsWithInfinitive(phrase)) {
+            // «Все напоминания» или «Все таймеры» при вопросе выбора — это ответ
+            // «все», а не команда списка: выбор важнее совпавшей команды.
+            if (choice !is ChoiceFill.All) return ClarificationOutcome.NewCommand
+        }
+        if (pending.options.isNotEmpty()) {
+            val chosen = choice ?: return ClarificationOutcome.Rejected(pending.question)
+            val args = when (chosen) {
                 is ChoiceFill.All -> pending.intent.args.with("all", ArgValue.Flag(true))
-                is ChoiceFill.One -> pending.intent.args.with("id", ArgValue.Number(choice.id))
+                is ChoiceFill.One -> pending.intent.args.with("id", ArgValue.Number(chosen.id))
             }
             return ClarificationOutcome.Filled(args, emptyList(), "")
         }
