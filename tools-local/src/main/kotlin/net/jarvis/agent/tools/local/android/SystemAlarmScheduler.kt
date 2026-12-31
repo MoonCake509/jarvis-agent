@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import net.jarvis.agent.tools.local.Alarm
+import net.jarvis.agent.tools.local.AlarmAfterFire
+import net.jarvis.agent.tools.local.AlarmFiring
 import net.jarvis.agent.tools.local.AlarmRules
 import net.jarvis.agent.tools.local.AlarmScheduler
 import net.jarvis.agent.tools.local.NotificationActions
@@ -25,6 +27,7 @@ import java.time.ZoneId
 class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
 
     private val alarmManager: AlarmManager? = context.getSystemService(AlarmManager::class.java)
+    private val cache = DeviceProtectedAlarmCache(context.applicationContext)
 
     override fun canScheduleExactAlarms(): Boolean {
         val manager = alarmManager ?: return false
@@ -36,10 +39,19 @@ class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
         val next = AlarmRules.nextOccurrence(alarm, LocalDateTime.now())
             ?: return ScheduleResult.Failed("у будильника нет следующего срабатывания")
         val triggerAt = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        return schedule(triggerAt, ACTION_ALARM, alarm.id, NotificationKind.ALARM.title, alarm.label)
+        val result = schedule(triggerAt, ACTION_ALARM, alarm.id, NotificationKind.ALARM.title, alarm.label)
+        if (result == ScheduleResult.Scheduled) {
+            // Копия расписания в защищённом хранилище устройства: по ней
+            // будильники восстанавливаются после перезагрузки до разблокировки.
+            cache.save(alarm)
+        }
+        return result
     }
 
-    override fun cancelAlarm(alarmId: Long) = cancel(ACTION_ALARM, alarmId)
+    override fun cancelAlarm(alarmId: Long) {
+        cancel(ACTION_ALARM, alarmId)
+        cache.remove(alarmId)
+    }
 
     override fun scheduleTimer(timer: TimerItem): ScheduleResult =
         schedule(timer.endsAtMillis, ACTION_TIMER, timer.id, NotificationKind.TIMER.title, timer.label)
@@ -96,6 +108,22 @@ class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
     private fun requestCode(action: String, id: Long): Int = (action.hashCode() + id).toInt()
 
     companion object {
+        /**
+         * После срабатывания до разблокировки база в credential storage ещё
+         * недоступна: повторяемость решаем по копии расписания в защищённом
+         * хранилище устройства — повторяющийся ставим на следующее время,
+         * разовый снимаем с расписания.
+         */
+        fun rescheduleAfterFireFromCache(context: Context, alarmId: Long) {
+            val scheduler = SystemAlarmScheduler(context)
+            val alarm = DeviceProtectedAlarmCache(context).alarms().firstOrNull { it.id == alarmId } ?: return
+            when (val plan = AlarmFiring.afterFire(alarm)) {
+                is AlarmAfterFire.Reschedule -> scheduler.scheduleAlarm(plan.alarm)
+                is AlarmAfterFire.Disable -> scheduler.cancelAlarm(plan.alarm.id)
+                AlarmAfterFire.Ignore -> Unit
+            }
+        }
+
         // Строки срабатываний, заголовки и id записи — общие с действиями уведомлений (ADR-081).
         const val ACTION_ALARM = NotificationActions.TRIGGER_ALARM
         const val ACTION_TIMER = NotificationActions.TRIGGER_TIMER

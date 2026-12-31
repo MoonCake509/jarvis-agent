@@ -9,18 +9,25 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
 
 /** Планировщик-запись для действий уведомлений: результат напоминания задаётся тестом. */
 private class TapScheduler : AlarmScheduler {
     val cancelledAlarms = mutableListOf<Long>()
     val cancelledTimers = mutableListOf<Long>()
     val cancelledReminders = mutableListOf<Long>()
+    val scheduledAlarms = mutableListOf<Alarm>()
     val scheduledReminders = mutableListOf<Reminder>()
+    var alarmResult: ScheduleResult = ScheduleResult.Scheduled
     var reminderResult: ScheduleResult = ScheduleResult.Scheduled
 
     override fun canScheduleExactAlarms(): Boolean = reminderResult != ScheduleResult.NoExactAlarmPermission
 
-    override fun scheduleAlarm(alarm: Alarm): ScheduleResult = ScheduleResult.Scheduled
+    override fun scheduleAlarm(alarm: Alarm): ScheduleResult {
+        scheduledAlarms += alarm
+        return alarmResult
+    }
 
     override fun cancelAlarm(alarmId: Long) {
         cancelledAlarms += alarmId
@@ -268,5 +275,52 @@ class NotificationActionsTest {
         assertEquals(base + 1, nextRecord)
         assertEquals(base, NotificationActions.requestCode(NotificationAction.ALARM_DISABLE, 1L))
         assertEquals(4, setOf(base, nextRecord, done, snooze).size)
+    }
+    @Test
+    fun notificationIdIsUniquePerRecord() {
+        val first = NotificationActions.notificationId(NotificationKind.ALARM, 1L, "Будильник", "8:25")
+        val second = NotificationActions.notificationId(NotificationKind.ALARM, 2L, "Будильник", "8:25")
+        val timer = NotificationActions.notificationId(NotificationKind.TIMER, 1L, "Таймер", "15 минут")
+
+        assertTrue(first != second)
+        assertTrue(first != timer)
+        // Без записи (старый путь) id прежний — по заголовку и тексту.
+        assertEquals(
+            NotificationActions.notificationId("Будильник", "8:25"),
+            NotificationActions.notificationId(null, -1L, "Будильник", "8:25"),
+        )
+    }
+
+    @Test
+    fun alarmSnoozeSchedulesOneShotTenMinutesFromNow() {
+        runBlocking {
+            val alarm = store.addAlarm(Alarm(hour = 8, minute = 25, label = "Подъём"))
+
+            val result = actions.perform(NotificationAction.ALARM_SNOOZE, alarm.id)
+
+            assertEquals(NotificationActionResult.DONE, result)
+            val scheduled = scheduler.scheduledAlarms.single()
+            val expected = Instant.ofEpochMilli(now + 10 * 60_000L)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDateTime()
+            assertEquals(expected.hour, scheduled.hour)
+            assertEquals(expected.minute, scheduled.minute)
+            assertEquals(expected.toLocalDate().toEpochDay(), scheduled.dateEpochDay)
+            assertTrue(scheduled.label.contains("отложен"))
+            assertTrue(store.alarm(scheduled.id) != null)
+        }
+    }
+
+    @Test
+    fun alarmSnoozeRollsBackWhenSchedulerRefuses() {
+        runBlocking {
+            val alarm = store.addAlarm(Alarm(hour = 8, minute = 25))
+            scheduler.alarmResult = ScheduleResult.NoExactAlarmPermission
+
+            val result = actions.perform(NotificationAction.ALARM_SNOOZE, alarm.id)
+
+            assertEquals(NotificationActionResult.FAILED, result)
+            assertEquals(1, store.alarms().size)
+        }
     }
 }

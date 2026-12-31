@@ -38,7 +38,7 @@ object NotificationHelper {
 
         val manager = context.getSystemService(NotificationManager::class.java)
         ensureChannel(manager)
-        val notificationId = NotificationActions.notificationId(title, text)
+        val notificationId = NotificationActions.notificationId(kind, recordId, title, text)
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
@@ -67,7 +67,7 @@ object NotificationHelper {
         manager.notify(notificationId, builder.build())
     }
 
-    private fun actionIntent(context: Context, tap: NotificationTap): Intent =
+    internal fun actionIntent(context: Context, tap: NotificationTap): Intent =
         Intent(context, NotificationActionReceiver::class.java).apply {
             action = tap.action.wire
             putExtra(NotificationActions.EXTRA_ID, tap.recordId)
@@ -77,9 +77,26 @@ object NotificationHelper {
     /** Иконки кнопок — встроенные android.R.drawable, своих ресурсов не заводим. */
     private fun icon(action: NotificationAction): Int = when (action) {
         NotificationAction.ALARM_DISABLE -> android.R.drawable.ic_lock_idle_alarm
+        NotificationAction.ALARM_SNOOZE -> android.R.drawable.ic_menu_recent_history
         NotificationAction.TIMER_CANCEL -> android.R.drawable.ic_menu_close_clear_cancel
         NotificationAction.REMINDER_DONE -> android.R.drawable.ic_menu_agenda
         NotificationAction.REMINDER_SNOOZE -> android.R.drawable.ic_menu_recent_history
+    }
+
+    const val RING_CHANNEL_ID = "jarvis_alarm_ring"
+
+    /**
+     * Канал звонящего будильника: важность HIGH нужна для полноэкранного
+     * уведомления, а звук играет служба звонка по кругу, поэтому сам канал
+     * молчит (иначе сигнал прозвучал бы дважды).
+     */
+    fun ensureRingChannel(manager: NotificationManager) {
+        if (manager.getNotificationChannel(RING_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(RING_CHANNEL_ID, "Звонок будильника", NotificationManager.IMPORTANCE_HIGH)
+        channel.setSound(null, null)
+        channel.enableVibration(false)
+        channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        manager.createNotificationChannel(channel)
     }
 
     private fun ensureChannel(manager: NotificationManager) {

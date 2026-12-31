@@ -4,6 +4,8 @@ import net.jarvis.agent.core.ArgValue
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.SystemClock
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Кнопка в уведомлении о срабатывании: код действия для Intent и короткая подпись.
@@ -11,6 +13,7 @@ import net.jarvis.agent.core.SystemClock
  */
 enum class NotificationAction(val wire: String, val label: String) {
     ALARM_DISABLE("net.jarvis.agent.action.ALARM_DISABLE", "Отключить"),
+    ALARM_SNOOZE("net.jarvis.agent.action.ALARM_SNOOZE", "Отложить 10 мин"),
     TIMER_CANCEL("net.jarvis.agent.action.TIMER_CANCEL", "Отменить таймер"),
     REMINDER_DONE("net.jarvis.agent.action.REMINDER_DONE", "Выполнено"),
     REMINDER_SNOOZE("net.jarvis.agent.action.REMINDER_SNOOZE", "Отложить 10 мин"),
@@ -78,6 +81,7 @@ class NotificationActions(
 
     suspend fun perform(action: NotificationAction, recordId: Long): NotificationActionResult = when (action) {
         NotificationAction.ALARM_DISABLE -> disableAlarm(recordId)
+        NotificationAction.ALARM_SNOOZE -> snoozeAlarm(recordId)
         NotificationAction.TIMER_CANCEL -> cancelTimer(recordId)
         NotificationAction.REMINDER_DONE -> completeReminder(recordId)
         NotificationAction.REMINDER_SNOOZE -> snoozeReminder(recordId)
@@ -89,6 +93,35 @@ class NotificationActions(
         val result = AlarmDisableTool(store, scheduler, clock)
             .execute(Args.of("id" to ArgValue.Number(id)), UTTERANCE_ID)
         return if (result.ok) NotificationActionResult.DONE else NotificationActionResult.FAILED
+    }
+
+    /**
+     * «Отложить 10 мин»: звонок замолкает, а на now + 10 минут создаётся
+     * разовый будильник-копия (его выключит срабатывание). Исходный
+     * повторяющийся будильник остаётся на своём обычном расписании.
+     */
+    private suspend fun snoozeAlarm(id: Long): NotificationActionResult {
+        val alarm = store.alarm(id) ?: return NotificationActionResult.NOOP
+        val now = clock.nowMillis()
+        val snoozedAt = Instant.ofEpochMilli(now + ALARM_SNOOZE_MILLIS)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
+        val label = alarm.label.ifBlank { NotificationKind.ALARM.title } + " (отложен)"
+        val snoozed = store.addAlarm(
+            Alarm(
+                hour = snoozedAt.hour,
+                minute = snoozedAt.minute,
+                daysMask = 0,
+                dateEpochDay = snoozedAt.toLocalDate().toEpochDay(),
+                label = label,
+                createdAtMillis = now,
+            ),
+        )
+        if (scheduler.scheduleAlarm(snoozed) != ScheduleResult.Scheduled) {
+            store.removeAlarm(snoozed.id)
+            return NotificationActionResult.FAILED
+        }
+        return NotificationActionResult.DONE
     }
 
     private suspend fun cancelTimer(id: Long): NotificationActionResult {
@@ -143,6 +176,18 @@ class NotificationActions(
 
         /** Id уведомления о срабатывании: по заголовку и тексту, как и раньше. */
         fun notificationId(title: String, text: String): Int = (title + text).hashCode()
+
+        /**
+         * Id уведомления конкретной записи: два будильника с одинаковой
+         * подписью (или два одинаковых напоминания) получают разные
+         * уведомления и не гасят друг друга.
+         */
+        fun notificationId(kind: NotificationKind?, recordId: Long, title: String, text: String): Int =
+            if (kind != null && recordId >= 0L) (kind.name + ":" + recordId).hashCode()
+            else notificationId(title, text)
+
+        /** На сколько откладывается звонящий будильник кнопкой «Отложить 10 мин». */
+        const val ALARM_SNOOZE_MILLIS = 10 * 60_000L
 
         /** requestCode PendingIntent кнопки: разный у разных действий и записей. */
         fun requestCode(action: NotificationAction, recordId: Long): Int =

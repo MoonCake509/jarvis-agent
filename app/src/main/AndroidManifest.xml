@@ -35,6 +35,10 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Звонок будильника: foreground-служба со звуком и полноэкранное уведомление (блок 17, ADR-089). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
@@ -94,17 +98,39 @@
 
         <receiver
             android:name="net.jarvis.agent.tools.local.android.JarvisAlarmReceiver"
+            android:directBootAware="true"
             android:exported="false" />
 
         <receiver
             android:name="net.jarvis.agent.tools.local.android.NotificationActionReceiver"
+            android:directBootAware="true"
             android:exported="false" />
+
+        <!-- Звонок будильника до отключения/отложения: служба со звуком по кругу. -->
+        <service
+            android:name="net.jarvis.agent.tools.local.android.AlarmRingService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <activity
+            android:name="net.jarvis.agent.tools.local.android.AlarmRingActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity="net.jarvis.agent.alarm"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:turnScreenOn="true" />
 
         <receiver
             android:name="net.jarvis.agent.tools.local.android.BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

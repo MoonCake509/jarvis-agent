@@ -141,14 +141,20 @@ import net.jarvis.agent.work.WorkManagerPeriodicQueue
 
 class JarvisApp : Application() {
 
-    lateinit var container: AppContainer
-        private set
+    /**
+     * Контейнер строится при первом обращении, а не в onCreate: после
+     * перезагрузки система поднимает процесс ради directBootAware-приёмника
+     * будильника ещё до разблокировки, когда credential-encrypted хранилище
+     * (настройки и база) недоступно. Ленивое создание не даёт приложению
+     * упасть в этот момент и позволяет восстановить расписание из
+     * device-protected кэша.
+     */
+    val container: AppContainer by lazy { AppContainer(this) }
 
     override fun onCreate() {
         super.onCreate()
         JarvisLog.sink = LogcatSink()
         LlmLog.sink = JarvisLlmLogSink()
-        container = AppContainer(this)
     }
 }
 
