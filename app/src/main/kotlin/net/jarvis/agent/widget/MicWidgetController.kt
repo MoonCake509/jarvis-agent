@@ -7,12 +7,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 
 /**
  * Связка чистой логики MicWidgetLogic с Android: сохраняет снимок состояния,
  * перерисовывает виджет через AppWidgetManager и ставит/снимает страховочный таймаут.
  * Вызывается из VoiceCaptureActivity (старт, отказ, завершение) и MicWidgetProvider (onUpdate, таймаут).
+ *
+ * Возврат в обычный цвет по дедлайну делают двое: Handler живого процесса (точные 1,5 с
+ * красной вспышки и 25 с «слушаю») и AlarmManager — страховка, если процесс успели убить.
  */
 object MicWidgetController {
     private const val PREFS_NAME = "mic_widget_state"
@@ -20,6 +25,12 @@ object MicWidgetController {
     private const val KEY_DEADLINE = "deadline_millis"
     private const val REQUEST_CODE_SAFETY_TIMEOUT = 4203
     const val ACTION_SAFETY_TIMEOUT = "net.jarvis.agent.action.WIDGET_MIC_SAFETY_TIMEOUT"
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private val timeoutRunnable = Runnable {
+        appContext?.let { onSafetyTimeout(it) }
+    }
 
     /** Нажатие: акцентная плитка «слушаю» и страховочный таймаут. */
     fun showListening(context: Context) {
@@ -77,6 +88,7 @@ object MicWidgetController {
 
     private fun applySnapshot(context: Context, snapshot: MicWidgetSnapshot) {
         val app = context.applicationContext
+        appContext = app
         write(app, snapshot)
         if (snapshot.state == MicWidgetState.IDLE) {
             cancelTimeout(app)
@@ -91,6 +103,9 @@ object MicWidgetController {
     }
 
     private fun scheduleTimeout(context: Context, deadlineMillis: Long) {
+        handler.removeCallbacks(timeoutRunnable)
+        val delay = deadlineMillis - now()
+        if (delay > 0) handler.postDelayed(timeoutRunnable, delay)
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         val operation = timeoutPendingIntent(context)
         val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
@@ -106,6 +121,7 @@ object MicWidgetController {
     }
 
     private fun cancelTimeout(context: Context) {
+        handler.removeCallbacks(timeoutRunnable)
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         alarms.cancel(timeoutPendingIntent(context))
     }
