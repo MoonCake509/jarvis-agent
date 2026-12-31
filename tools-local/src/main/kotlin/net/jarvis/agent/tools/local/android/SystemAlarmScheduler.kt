@@ -8,6 +8,8 @@ import android.os.Build
 import net.jarvis.agent.tools.local.Alarm
 import net.jarvis.agent.tools.local.AlarmRules
 import net.jarvis.agent.tools.local.AlarmScheduler
+import net.jarvis.agent.tools.local.NotificationActions
+import net.jarvis.agent.tools.local.NotificationKind
 import net.jarvis.agent.tools.local.Reminder
 import net.jarvis.agent.tools.local.ScheduleResult
 import net.jarvis.agent.tools.local.TimerItem
@@ -34,18 +36,18 @@ class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
         val next = AlarmRules.nextOccurrence(alarm, LocalDateTime.now())
             ?: return ScheduleResult.Failed("у будильника нет следующего срабатывания")
         val triggerAt = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        return schedule(triggerAt, ACTION_ALARM, alarm.id, "Будильник", alarm.label)
+        return schedule(triggerAt, ACTION_ALARM, alarm.id, NotificationKind.ALARM.title, alarm.label)
     }
 
     override fun cancelAlarm(alarmId: Long) = cancel(ACTION_ALARM, alarmId)
 
     override fun scheduleTimer(timer: TimerItem): ScheduleResult =
-        schedule(timer.endsAtMillis, ACTION_TIMER, timer.id, "Таймер", timer.label)
+        schedule(timer.endsAtMillis, ACTION_TIMER, timer.id, NotificationKind.TIMER.title, timer.label)
 
     override fun cancelTimer(timerId: Long) = cancel(ACTION_TIMER, timerId)
 
     override fun scheduleReminder(reminder: Reminder): ScheduleResult =
-        schedule(reminder.triggerAtMillis, ACTION_REMINDER, reminder.id, "Напоминание", reminder.text)
+        schedule(reminder.triggerAtMillis, ACTION_REMINDER, reminder.id, NotificationKind.REMINDER.title, reminder.text)
 
     override fun cancelReminder(reminderId: Long) = cancel(ACTION_REMINDER, reminderId)
 
@@ -94,10 +96,11 @@ class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
     private fun requestCode(action: String, id: Long): Int = (action.hashCode() + id).toInt()
 
     companion object {
-        const val ACTION_ALARM = "net.jarvis.agent.ALARM"
-        const val ACTION_TIMER = "net.jarvis.agent.TIMER"
-        const val ACTION_REMINDER = "net.jarvis.agent.REMINDER"
-        const val EXTRA_ID = "id"
+        // Строки срабатываний, заголовки и id записи — общие с действиями уведомлений (ADR-081).
+        const val ACTION_ALARM = NotificationActions.TRIGGER_ALARM
+        const val ACTION_TIMER = NotificationActions.TRIGGER_TIMER
+        const val ACTION_REMINDER = NotificationActions.TRIGGER_REMINDER
+        const val EXTRA_ID = NotificationActions.EXTRA_ID
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
     }

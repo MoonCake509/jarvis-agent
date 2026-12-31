@@ -75,6 +75,10 @@
             android:exported="false" />
 
         <receiver
+            android:name="net.jarvis.agent.tools.local.android.NotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name="net.jarvis.agent.tools.local.android.BootReceiver"
             android:exported="true">
             <intent-filter>
