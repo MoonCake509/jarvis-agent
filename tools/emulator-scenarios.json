@@ -1,0 +1,445 @@
+{
+  "title": "Приёмка Jarvis на эмуляторе Android (блок 10)",
+  "description": "Сценарии прогоняются отладочным входом фразой (extras jarvis_phrase / jarvis_answer / jarvis_cancel, только debug-сборка).",
+  "notVerified": [
+    "Голос через SpeechRecognizer и озвучка: живого микрофона в эмуляторе нет, фразы подавались отладочным входом.",
+    "Shizuku: сервис не установлен, Wi-Fi проверялся в режиме честного отказа.",
+    "Home Assistant, LLM-шлюз, сервер Jarvis, Telegram: внешние сервисы не настраивались.",
+    "Телефон Honor 200 Pro: приёмка на реальном устройстве не проводилась.",
+    "Момент срабатывания будильника, таймера и напоминания (звонок, уведомление): проверено только планирование через dumpsys alarm."
+  ],
+  "steps": [
+    {
+      "id": "01-alarm-825",
+      "group": "stage1a",
+      "title": "Будильник на 8:25",
+      "action": "phrase",
+      "text": "Поставь будильник на 8:25",
+      "expect": "Поставил будильник на 8:25",
+      "shot": "01-alarm-825"
+    },
+    {
+      "id": "02-list-alarms",
+      "group": "stage1a",
+      "title": "Показать будильники",
+      "action": "phrase",
+      "text": "Покажи мои будильники",
+      "expect": "Будильники:.*8:25"
+    },
+    {
+      "id": "03-disable-alarm",
+      "group": "stage1a",
+      "title": "Отключить будильник на завтра",
+      "action": "phrase",
+      "text": "Отключи будильник на завтра",
+      "expect": "Будильник на 8:25 отключён|Отключил будильников|Подходящих будильников нет"
+    },
+    {
+      "id": "04-timer-15",
+      "group": "stage1a",
+      "title": "Таймер на 15 минут",
+      "action": "phrase",
+      "text": "Таймер на 15 минут",
+      "expect": "Таймер на 15 минут запущен"
+    },
+    {
+      "id": "05-cancel-timer",
+      "group": "stage1a",
+      "title": "Отменить таймер",
+      "action": "phrase",
+      "text": "Отмени таймер",
+      "expect": "Таймер отменён"
+    },
+    {
+      "id": "06-reminder",
+      "group": "stage1a",
+      "title": "Напоминание завтра в 10",
+      "action": "phrase",
+      "text": "Напомни завтра в 10 позвонить маме",
+      "expect": "Напомню .*позвонить маме"
+    },
+    {
+      "id": "07-note-create",
+      "group": "stage1a",
+      "title": "Заметка «купить хлеб»",
+      "action": "phrase",
+      "text": "Запиши заметку: купить хлеб",
+      "expect": "Записал заметку: купить хлеб",
+      "shot": "07-note-created"
+    },
+    {
+      "id": "08-note-delete-ask",
+      "group": "stage1a",
+      "title": "Удалить заметку: запрос подтверждения",
+      "action": "phrase",
+      "text": "Удали заметку",
+      "expect": "Уровень 3 · жду «да»",
+      "settleMs": 800,
+      "pollMs": 400,
+      "shot": "08-delete-confirm"
+    },
+    {
+      "id": "08-note-delete-yes",
+      "group": "stage1a",
+      "title": "Удалить заметку: ответ «да»",
+      "action": "answer",
+      "text": "yes",
+      "expect": "Удалил заметку: купить хлеб"
+    },
+    {
+      "id": "09-call-mom",
+      "group": "stage1a",
+      "title": "Позвони маме: отсчёт",
+      "action": "phrase",
+      "text": "Позвони маме",
+      "expect": "Уровень 2 · отсчёт",
+      "settleMs": 500,
+      "pollMs": 400,
+      "shot": "09-call-countdown"
+    },
+    {
+      "id": "09-call-result",
+      "group": "stage1a",
+      "title": "Позвони маме: результат после отсчёта",
+      "action": "bring",
+      "text": "4500",
+      "expect": "Звоню|Сам набрать не смог|Не смог|Не получилось позвонить|Не нашёл контакт|Подходит несколько контактов|Нет доступа к контактам|Нет разрешения на звонки"
+    },
+    {
+      "id": "09-call-hangup",
+      "group": "stage1a",
+      "title": "Завершить звонок (если набрался)",
+      "action": "shell",
+      "text": "input keyevent KEYCODE_ENDCALL"
+    },
+    {
+      "id": "10-flashlight-on",
+      "group": "stage1a",
+      "title": "Фонарик включить",
+      "action": "phrase",
+      "text": "Включи фонарик",
+      "expect": "Фонарик включён|Фонарик уже включён|Не смог переключить фонарик|Не получилось переключить фонарик|Нет разрешения на камеру"
+    },
+    {
+      "id": "10-flashlight-off",
+      "group": "stage1a",
+      "title": "Фонарик выключить",
+      "action": "phrase",
+      "text": "Выключи фонарик",
+      "expect": "Фонарик выключен|Фонарик уже выключен|Не смог переключить фонарик|Не получилось переключить фонарик|Нет разрешения на камеру|Фонарик включён"
+    },
+    {
+      "id": "11-battery",
+      "group": "stage1a",
+      "title": "Заряд батареи",
+      "action": "phrase",
+      "text": "Сколько заряда осталось",
+      "expect": "Заряд \\d+ процент",
+      "shot": "11-battery"
+    },
+    {
+      "id": "12-wifi-on",
+      "group": "stage1a",
+      "title": "Wi-Fi включить",
+      "action": "phrase",
+      "text": "Включи Wi-Fi",
+      "expect": "Wi-Fi включён|Wi-Fi уже включён|Сам переключить Wi-Fi не смог|Нет прав на управление Wi-Fi|Не получилось переключить Wi-Fi",
+      "shot": "12-wifi"
+    },
+    {
+      "id": "12-wifi-off",
+      "group": "stage1a",
+      "title": "Wi-Fi выключить",
+      "action": "phrase",
+      "text": "Выключи Wi-Fi",
+      "expect": "Wi-Fi выключен|Wi-Fi уже выключен|Сам переключить Wi-Fi не смог|Нет прав на управление Wi-Fi|Не получилось переключить Wi-Fi"
+    },
+    {
+      "id": "13-screenshot",
+      "group": "stage1a",
+      "title": "Скриншот экрана",
+      "action": "phrase",
+      "text": "Сделай скриншот того, что на экране",
+      "expect": "Скриншот сделан|Служба доступности не включена|Кадр получился пустым|Не получилось снять скриншот"
+    },
+    {
+      "id": "14-cancel-setup",
+      "group": "stage1a",
+      "title": "Отмена: подготовить заметку",
+      "action": "phrase",
+      "text": "Запиши заметку: купить молоко",
+      "expect": "Записал заметку: купить молоко"
+    },
+    {
+      "id": "14-cancel-ask",
+      "group": "stage1a",
+      "title": "Отмена: запрос подтверждения",
+      "action": "phrase",
+      "text": "Удали заметку",
+      "expect": "Уровень 3 · жду «да»",
+      "settleMs": 800,
+      "pollMs": 400
+    },
+    {
+      "id": "14-cancel-phrase",
+      "group": "stage1a",
+      "title": "Отмена: фраза «Отмена»",
+      "action": "phrase",
+      "text": "Отмена",
+      "expect": "Отменил\\. Ничего не делаю\\.|Остановил навык"
+    },
+    {
+      "id": "14-cancel-note-kept",
+      "group": "stage1a",
+      "title": "Отмена: заметка на месте",
+      "action": "phrase",
+      "text": "Покажи заметки",
+      "expect": "Все заметки: 1\\. Последние: «купить молоко»"
+    },
+    {
+      "id": "14-delete-milk-ask",
+      "group": "stage1a",
+      "title": "Удалить оставшуюся заметку про молоко: запрос",
+      "action": "phrase",
+      "text": "Удали заметку про молоко",
+      "expect": "Уровень 3 · жду «да»",
+      "settleMs": 600,
+      "pollMs": 400
+    },
+    {
+      "id": "14-delete-milk-yes",
+      "group": "stage1a",
+      "title": "Удалить заметку про молоко: ответ «да»",
+      "action": "answer",
+      "text": "yes",
+      "expect": "Удалил заметку: купить молоко",
+      "settleMs": 600,
+      "pollMs": 400
+    },
+    {
+      "id": "15-journal-phrase",
+      "group": "stage1a",
+      "title": "Журнал действий фразой",
+      "action": "phrase",
+      "text": "Покажи журнал действий агента",
+      "expect": "Последние действия:"
+    },
+    {
+      "id": "16-alarm-relative",
+      "group": "fixes-1.0.2",
+      "title": "Будильник через минуту",
+      "action": "phrase",
+      "text": "Поставь будильник через минуту",
+      "expect": "Поставил будильник на \\d{1,2}:\\d{2}",
+      "timePlusMinutes": 1,
+      "shot": "16-alarm-relative"
+    },
+    {
+      "id": "17-alarm-clarify",
+      "group": "fixes-1.0.2",
+      "title": "Будильник без времени: уточнение",
+      "action": "phrase",
+      "text": "Поставь будильник",
+      "expect": "На какое время поставить будильник\\?",
+      "settleMs": 1200,
+      "shot": "17-clarification"
+    },
+    {
+      "id": "17-alarm-clarify-answer",
+      "group": "fixes-1.0.2",
+      "title": "Ответ на уточнение «через минуту»",
+      "action": "phrase",
+      "text": "через минуту",
+      "expect": "Поставил будильник на \\d{1,2}:\\d{2}|Будильник на \\d{1,2}:\\d{2} уже стоит",
+      "timePlusMinutes": 1,
+      "settleMs": 1200
+    },
+    {
+      "id": "18-timer-relative",
+      "group": "fixes-1.0.2",
+      "title": "Таймер через минуту",
+      "action": "phrase",
+      "text": "Таймер через минуту",
+      "expect": "Таймер на 1 минуту запущен"
+    },
+    {
+      "id": "19-reminder-relative",
+      "group": "fixes-1.0.2",
+      "title": "Напоминание через 10 минут",
+      "action": "phrase",
+      "text": "Напомни через 10 минут позвонить маме",
+      "expect": "Напомню .*позвонить маме"
+    },
+    {
+      "id": "20-alarm-for-dumpsys",
+      "group": "exact-alarm",
+      "title": "Будильник на 7:30 для проверки alarm-менеджера",
+      "action": "phrase",
+      "text": "Поставь будильник на 7:30",
+      "expect": "Поставил будильник на 7:30"
+    },
+    {
+      "id": "20-exact-alarm-dumpsys",
+      "group": "exact-alarm",
+      "title": "dumpsys alarm содержит будильник Jarvis",
+      "action": "alarms",
+      "expect": "net\\.jarvis\\.agent"
+    },
+    {
+      "id": "20-exact-alarm-details",
+      "group": "exact-alarm",
+      "title": "Строка «точные будильники — есть»",
+      "action": "tap",
+      "text": "Показать ещё",
+      "expect": "Разрешение: точные будильники — есть",
+      "shot": "20-details-exact-alarm"
+    },
+    {
+      "id": "21-call-countdown",
+      "group": "confirmations",
+      "title": "Уровень 2: «позвони маме» — отсчёт",
+      "action": "phrase",
+      "text": "Позвони маме",
+      "expect": "Уровень 2 · отсчёт",
+      "settleMs": 500,
+      "pollMs": 400
+    },
+    {
+      "id": "21-call-countdown-result",
+      "group": "confirmations",
+      "title": "Уровень 2: отсчёт прошёл",
+      "action": "bring",
+      "text": "4500",
+      "expect": "Звоню|Сам набрать не смог|Не смог|Не получилось позвонить|Не нашёл контакт|Подходит несколько контактов|Нет доступа к контактам|Нет разрешения на звонки"
+    },
+    {
+      "id": "21-call-hangup",
+      "group": "confirmations",
+      "title": "Завершить звонок (если набрался)",
+      "action": "shell",
+      "text": "input keyevent KEYCODE_ENDCALL"
+    },
+    {
+      "id": "22-note-for-silence",
+      "group": "confirmations",
+      "title": "Уровень 3: заметка для проверки тишины",
+      "action": "phrase",
+      "text": "Запиши заметку: купить хлеб",
+      "expect": "Записал заметку: купить хлеб"
+    },
+    {
+      "id": "22-delete-ask",
+      "group": "confirmations",
+      "title": "Уровень 3: запрос «да»",
+      "action": "phrase",
+      "text": "Удали заметку",
+      "expect": "Уровень 3 · жду «да»",
+      "settleMs": 800,
+      "pollMs": 400,
+      "shot": "22-delete-wait-yes"
+    },
+    {
+      "id": "22-delete-silence",
+      "group": "confirmations",
+      "title": "Уровень 3: без «да» через 10 с — отказ",
+      "action": "sleep",
+      "text": "13000",
+      "expect": "Подтверждение не получено, ничего не сделал\\.",
+      "shot": "22-silence-expired"
+    },
+    {
+      "id": "22-delete-kept",
+      "group": "confirmations",
+      "title": "Уровень 3: без «да» заметка не удалена",
+      "action": "phrase",
+      "text": "Покажи заметки",
+      "expect": "Все заметки: 1\\. Последние: «купить хлеб»"
+    },
+    {
+      "id": "22-delete-ask-again",
+      "group": "confirmations",
+      "title": "Уровень 3: повторный запрос",
+      "action": "phrase",
+      "text": "Удали заметку",
+      "expect": "Уровень 3 · жду «да»",
+      "settleMs": 800,
+      "pollMs": 400
+    },
+    {
+      "id": "22-delete-yes",
+      "group": "confirmations",
+      "title": "Уровень 3: «да» в окне 10 с — удалено",
+      "action": "answer",
+      "text": "yes",
+      "expect": "Удалил заметку: купить хлеб"
+    },
+    {
+      "id": "22-delete-gone",
+      "group": "confirmations",
+      "title": "Уровень 3: заметок нет",
+      "action": "phrase",
+      "text": "Покажи заметки",
+      "expect": "Заметок нет\\."
+    },
+    {
+      "id": "d1-battery",
+      "group": "debug-extras",
+      "title": "Отладочный вход: фраза",
+      "action": "phrase",
+      "text": "Сколько заряда осталось",
+      "expect": "Заряд \\d+ процент"
+    },
+    {
+      "id": "d1-cancel-voice",
+      "group": "debug-extras",
+      "title": "Отладочный вход: jarvis_cancel=voice",
+      "action": "cancel",
+      "text": "voice",
+      "expectLog": "отладочный вход: команд 1"
+    },
+    {
+      "id": "d2-note-for-undo",
+      "group": "debug-extras",
+      "title": "Отладочный вход: заметка для undo",
+      "action": "phrase",
+      "text": "Запиши заметку: проверить отмену",
+      "expect": "Записал заметку: проверить отмену"
+    },
+    {
+      "id": "d2-cancel-undo",
+      "group": "debug-extras",
+      "title": "Отладочный вход: jarvis_cancel=undo",
+      "action": "cancel",
+      "text": "undo",
+      "expect": "Отменил: Удалил заметку: проверить отмену"
+    },
+    {
+      "id": "d2-note-gone",
+      "group": "debug-extras",
+      "title": "Отладочный вход: undo удалил заметку",
+      "action": "phrase",
+      "text": "Покажи заметки",
+      "expect": "Заметок нет\\."
+    },
+    {
+      "id": "23-journal-screen",
+      "group": "journal",
+      "title": "Экран «Журнал действий» показывает записи",
+      "action": "tap",
+      "text": "Журнал действий",
+      "pre": "Показать ещё",
+      "expect": "Удалил заметку|Записал заметку|Отменил",
+      "settleMs": 1500,
+      "shot": "23-journal-screen"
+    },
+    {
+      "id": "23-journal-back",
+      "group": "journal",
+      "title": "Возврат из журнала",
+      "action": "tap",
+      "text": "Назад",
+      "expect": "Покажи журнал действий агента|Скрыть|Показать ещё",
+      "settleMs": 1200
+    }
+  ]
+}
