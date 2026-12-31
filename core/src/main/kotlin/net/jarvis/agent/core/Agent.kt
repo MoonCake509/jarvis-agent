@@ -456,6 +456,20 @@ class Agent(
             when (decision) {
                 is GateDecision.AskAgain -> {
                     writeJournal(intent, -1, "переспрос: " + decision.reason.name, decision.message, record)
+                    if (pending == null && clarifications != null &&
+                        (decision.optionIds.isNotEmpty() || decision.allowAll)
+                    ) {
+                        waiting = PendingClarification(
+                            intent = intent,
+                            missing = listOf("выбор"),
+                            utteranceId = intent.utteranceId,
+                            question = decision.message,
+                            startedAtMillis = clock.nowMillis(),
+                            options = decision.options,
+                            optionIds = decision.optionIds,
+                            allowAll = decision.allowAll,
+                        )
+                    }
                     return AgentReply.AskAgain(decision.message, decision.reason)
                 }
                 is GateDecision.Refuse -> {

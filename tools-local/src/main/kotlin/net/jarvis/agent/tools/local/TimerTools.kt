@@ -98,8 +98,13 @@ class TimerCancelTool(
         if (args.has("id") || args.flag("all") == true) return null
         val active = resolve(args)
         if (active.size <= 1) return null
-        val options = active.map { TimeFormat.duration(it.durationMillis) }
-        return Clarification("Какой таймер отменить? Сейчас идут: " + options.joinToString(", ") + ".", options)
+        val options = ChoiceLabels.distinct(active.map { TimeFormat.duration(it.durationMillis) })
+        return Clarification(
+            question = "Какой таймер отменить? Сейчас идут: " + options.joinToString(", ") + ".",
+            options = options,
+            optionIds = active.map { it.id },
+            allowAll = true,
+        )
     }
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {

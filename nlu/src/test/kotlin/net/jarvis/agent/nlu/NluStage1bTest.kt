@@ -258,6 +258,35 @@ class NluStage1bTest {
         assertTrue(nlu.parse("Отложи напоминания") is ParseResult.NeedsClarification)
     }
 
+    @Test
+    fun reminderCancelReadsAllFlag() {
+        for (phrase in listOf(
+            "Отмени все напоминания",
+            "Убери все напоминания",
+            "Удали все напоминания",
+            "Сотри все напоминания",
+            "Удали все напоминание",
+            "Отменить все напоминания",
+            "Удалить все напоминания",
+        )) {
+            val c = command(phrase)
+            assertEquals("reminder.cancel", c.toolId)
+            assertTrue("ожидался флаг all: " + phrase, flag(c, "all"))
+        }
+
+        for (phrase in listOf(
+            "Отмени напоминание",
+            "Убери напоминания",
+            "Удали напоминание",
+            "Сотри напоминания",
+            "Отменить напоминание",
+        )) {
+            val c = command(phrase)
+            assertEquals("reminder.cancel", c.toolId)
+            assertFalse("без «все» флага быть не должно: " + phrase, c.slots.containsKey("all"))
+        }
+    }
+
     // --- регрессия блока 1 ---
 
     @Test

@@ -14,6 +14,12 @@ class PendingClarification(
     val question: String,
     val startedAtMillis: Long,
     val windowMillis: Long = DEFAULT_WINDOW_MILLIS,
+    /** Варианты ответа на вопрос-выбор из инструмента (Clarifiable); у NLU-уточнений пусто. */
+    val options: List<String> = emptyList(),
+    /** id записей для вариантов выбора (параллельный options список). */
+    val optionIds: List<Long> = emptyList(),
+    /** Инструмент умеет аргумент all: «оба»/«все» выбирает все варианты. */
+    val allowAll: Boolean = false,
 ) {
     val deadlineMillis: Long get() = startedAtMillis + windowMillis
 

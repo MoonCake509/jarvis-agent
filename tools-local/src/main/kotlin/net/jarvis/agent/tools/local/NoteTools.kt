@@ -14,6 +14,9 @@ import net.jarvis.agent.core.Tool
 import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
 import net.jarvis.agent.core.ToolSpec
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 /** Сценарий 7: «Запиши заметку». */
 class NoteCreateTool(
@@ -56,7 +59,10 @@ class NoteCreateTool(
 }
 
 /** Сценарий 8: «Удали заметку» — уровень 3. */
-class NoteDeleteTool(private val store: LocalStore) : Tool, Clarifiable {
+class NoteDeleteTool(
+    private val store: LocalStore,
+    private val clock: Clock = SystemClock,
+) : Tool, Clarifiable {
 
     override val spec = ToolSpec(
         id = "note.delete",
@@ -82,12 +88,25 @@ class NoteDeleteTool(private val store: LocalStore) : Tool, Clarifiable {
         if (args.has("id") || args.flag("all") == true) return null
         val candidates = resolve(args)
         if (candidates.size <= 1) return null
-        val options = candidates.take(3).map { shorten(it.text) }
+        val shown = candidates.take(3)
+        val options = ChoiceLabels.distinct(shown.map { optionLabel(it) })
         return Clarification(
-            "Какую заметку удалить? Их " + candidates.size + ": " + options.joinToString("; ") + ".",
-            options,
+            question = "Какую заметку удалить? Их " + candidates.size + ": " + options.joinToString("; ") + ".",
+            options = options,
+            optionIds = shown.map { it.id },
+            allowAll = true,
         )
     }
+
+    private fun optionLabel(note: Note): String {
+        val text = shorten(note.text)
+        if (note.createdAtMillis <= 0L) return text
+        val moment = at(note.createdAtMillis)
+        return text + " — " + TimeFormat.dateTime(moment, at(clock.nowMillis()))
+    }
+
+    private fun at(millis: Long): LocalDateTime =
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault())
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
         val targets = resolve(args)

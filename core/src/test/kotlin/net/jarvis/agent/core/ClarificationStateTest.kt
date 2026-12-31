@@ -223,4 +223,48 @@ class ClarificationStateTest {
             assertNull(agent.pendingClarification())
         }
     }
+
+    @Test
+    fun toolChoiceIsRememberedForNextPhrase() {
+        runBlocking {
+            val tool = FakeTool(
+                ToolSpec("reminder.cancel", ArgsSchema.EMPTY, { _, _ -> 1 }),
+                clarifyResult = Clarification(
+                    "Какое напоминание отменить?",
+                    listOf("позвонить маме — сегодня в 11:14", "купить хлеб — сегодня в 12:00"),
+                    listOf(11L, 12L),
+                    allowAll = true,
+                ),
+            )
+            val agent = agentWith(tool, ScriptedResolver(filled()))
+
+            val ask = agent.handle(Utterance.Command(intent("reminder.cancel", utteranceId = "u1")))
+
+            assertTrue(ask is AgentReply.AskAgain)
+            assertEquals(AskReason.AMBIGUOUS, (ask as AgentReply.AskAgain).reason)
+            val state = agent.pendingClarification()
+            assertNotNull(state)
+            assertEquals(listOf("выбор"), state!!.missing)
+            assertEquals("Какое напоминание отменить?", state.question)
+            assertEquals(2, state.options.size)
+            assertEquals(listOf(11L, 12L), state.optionIds)
+            assertTrue(state.allowAll)
+        }
+    }
+
+    @Test
+    fun toolChoiceWithoutIdsIsNotRemembered() {
+        runBlocking {
+            val tool = FakeTool(
+                ToolSpec("calc.eval", ArgsSchema.EMPTY, { _, _ -> 1 }),
+                clarifyResult = Clarification("Что посчитать?", listOf("15 процентов от 4200")),
+            )
+            val agent = agentWith(tool, ScriptedResolver(filled()))
+
+            val ask = agent.handle(Utterance.Command(intent("calc.eval", utteranceId = "u1")))
+
+            assertTrue(ask is AgentReply.AskAgain)
+            assertNull(agent.pendingClarification())
+        }
+    }
 }

@@ -5,6 +5,7 @@ import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ClarificationOutcome
 import net.jarvis.agent.core.ClarificationResolver
 import net.jarvis.agent.core.PendingClarification
+import net.jarvis.agent.nlu.ChoiceFill
 import net.jarvis.agent.nlu.ClarificationParser
 import net.jarvis.agent.nlu.Normalizer
 import net.jarvis.agent.nlu.Nlu
@@ -32,6 +33,20 @@ class BridgeClarificationResolver(private val nlu: Nlu) : ClarificationResolver 
         val parsed = nlu.parse(phrase)
         if (parsed is ParseResult.Command && !startsWithInfinitive(phrase)) {
             return ClarificationOutcome.NewCommand
+        }
+        if (pending.options.isNotEmpty()) {
+            val choice = ClarificationParser.choose(
+                phrase,
+                pending.options,
+                pending.optionIds,
+                pending.allowAll,
+            )
+                ?: return ClarificationOutcome.Rejected(pending.question)
+            val args = when (choice) {
+                is ChoiceFill.All -> pending.intent.args.with("all", ArgValue.Flag(true))
+                is ChoiceFill.One -> pending.intent.args.with("id", ArgValue.Number(choice.id))
+            }
+            return ClarificationOutcome.Filled(args, emptyList(), "")
         }
         val known = pending.intent.args.values.mapValues { entry -> entry.value.toSlot() }
         val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), ZoneId.systemDefault())

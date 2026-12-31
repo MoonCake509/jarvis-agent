@@ -98,10 +98,12 @@ class TaskDoneTool(private val store: LocalStore) : Tool, Clarifiable {
         if (args.has("id") || args.has("ids")) return null
         val targets = resolve(args)
         if (targets.size <= 1) return null
-        val options = targets.take(4).map { it.text }
+        val shown = targets.take(4)
+        val options = ChoiceLabels.distinct(shown.map { it.text })
         return Clarification(
-            "Какую задачу отметить? Их " + targets.size + ": " + options.joinToString("; ") + ".",
-            options,
+            question = "Какую задачу отметить? Их " + targets.size + ": " + options.joinToString("; ") + ".",
+            options = options,
+            optionIds = shown.map { it.id },
         )
     }
 
@@ -255,10 +257,12 @@ class TaskRescheduleTool(private val store: LocalStore) : Tool, Clarifiable {
         if (args.has("id") || args.has("ids")) return null
         val targets = resolve(args)
         if (targets.size <= 1) return null
-        val options = targets.take(4).map { it.text }
+        val shown = targets.take(4)
+        val options = ChoiceLabels.distinct(shown.map { it.text })
         return Clarification(
-            "Какую задачу перенести? Их " + targets.size + ": " + options.joinToString("; ") + ".",
-            options,
+            question = "Какую задачу перенести? Их " + targets.size + ": " + options.joinToString("; ") + ".",
+            options = options,
+            optionIds = shown.map { it.id },
         )
     }
 
@@ -346,10 +350,12 @@ class TaskDeleteTool(private val store: LocalStore) : Tool, Clarifiable {
         return when {
             targets.isEmpty() -> Clarification("Задач нет: удалять нечего.")
             targets.size > 1 -> {
-                val options = targets.take(4).map { it.text }
+                val shown = targets.take(4)
+                val options = ChoiceLabels.distinct(shown.map { it.text })
                 Clarification(
-                    "Какую задачу удалить? Их " + targets.size + ": " + options.joinToString("; ") + ".",
-                    options,
+                    question = "Какую задачу удалить? Их " + targets.size + ": " + options.joinToString("; ") + ".",
+                    options = options,
+                    optionIds = shown.map { it.id },
                 )
             }
             else -> null

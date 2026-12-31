@@ -31,7 +31,13 @@ enum class RefuseReason { LOCKED_SCREEN, NEEDS_NETWORK }
 sealed class GateDecision {
     data class Act(val tool: Tool, val level: Int) : GateDecision()
     data class Confirm(val tool: Tool, val request: ConfirmationRequest) : GateDecision()
-    data class AskAgain(val reason: AskReason, val message: String) : GateDecision()
+    data class AskAgain(
+        val reason: AskReason,
+        val message: String,
+        val options: List<String> = emptyList(),
+        val optionIds: List<Long> = emptyList(),
+        val allowAll: Boolean = false,
+    ) : GateDecision()
     data class Refuse(val reason: RefuseReason, val message: String) : GateDecision()
 }
 
@@ -72,7 +78,13 @@ class Gate(
         if (tool is Clarifiable) {
             val clarification = tool.clarify(intent.args)
             if (clarification != null) {
-                return GateDecision.AskAgain(AskReason.AMBIGUOUS, clarification.question)
+                return GateDecision.AskAgain(
+                    reason = AskReason.AMBIGUOUS,
+                    message = clarification.question,
+                    options = clarification.options,
+                    optionIds = clarification.optionIds,
+                    allowAll = clarification.allowAll,
+                )
             }
         }
 

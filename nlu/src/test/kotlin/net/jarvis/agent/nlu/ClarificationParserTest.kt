@@ -105,4 +105,60 @@ class ClarificationParserTest {
         assertEquals("хлеб", ClarificationParser.cleanText("про хлеб"))
         assertEquals("купить хлеб", ClarificationParser.cleanText("что купить хлеб"))
     }
+
+    @Test
+    fun choosesAllOptionsOnAggregateWords() {
+        val options = listOf("позвонить маме — сегодня в 11:14", "позвонить маме — сегодня в 12:00")
+        val ids = listOf(11L, 12L)
+        for (phrase in listOf("оба", "обе", "все", "все они", "оба напоминания", "все напоминания", "удали оба")) {
+            assertEquals(
+                "ожидалось «все» для: " + phrase,
+                ChoiceFill.All,
+                ClarificationParser.choose(phrase, options, ids, true),
+            )
+        }
+        assertNull("без allowAll «оба» не выбирает всё", ClarificationParser.choose("оба", options, ids, false))
+    }
+
+    @Test
+    fun choosesOptionByOrdinalAndNumber() {
+        val options = listOf("позвонить маме — сегодня в 11:14", "купить хлеб — сегодня в 12:00")
+        val ids = listOf(11L, 12L)
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("первое", options, ids, true))
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("удали первое напоминание", options, ids, true))
+        assertEquals(ChoiceFill.One(12L), ClarificationParser.choose("второе", options, ids, true))
+        assertEquals(ChoiceFill.One(12L), ClarificationParser.choose("2", options, ids, true))
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("1", options, ids, true))
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("удали номер 1", options, ids, true))
+        assertNull("третьего варианта нет", ClarificationParser.choose("третье", options, ids, true))
+    }
+
+    @Test
+    fun choosesOptionByTextMatch() {
+        val options = listOf("позвонить маме — сегодня в 11:14", "купить хлеб — сегодня в 12:00")
+        val ids = listOf(11L, 12L)
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("удали про маме", options, ids, true))
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("позвонить маме", options, ids, true))
+        assertEquals(ChoiceFill.One(12L), ClarificationParser.choose("удали про хлеб", options, ids, true))
+        assertEquals(ChoiceFill.One(11L), ClarificationParser.choose("в 11:14", options, ids, true))
+        assertNull(ClarificationParser.choose("удали про молоко", options, ids, true))
+    }
+
+    @Test
+    fun ambiguousTextMatchIsNotGuessed() {
+        val options = listOf("позвонить маме — сегодня в 11:14", "позвонить маме — сегодня в 12:00")
+        val ids = listOf(11L, 12L)
+        assertNull(
+            "оба варианта подходят — честный переспрос",
+            ClarificationParser.choose("удали про маме", options, ids, true),
+        )
+        assertEquals(ChoiceFill.One(12L), ClarificationParser.choose("удали в 12:00", options, ids, true))
+    }
+
+    @Test
+    fun chooseWithoutIdsDoesNotGuess() {
+        val options = listOf("15 процентов от 4200", "7 умножить на 8")
+        assertNull(ClarificationParser.choose("первое", options, emptyList(), false))
+        assertNull(ClarificationParser.choose("15 процентов от 4200", options, emptyList(), false))
+    }
 }

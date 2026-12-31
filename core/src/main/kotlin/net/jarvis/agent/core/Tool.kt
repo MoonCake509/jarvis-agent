@@ -46,7 +46,17 @@ interface Tool {
     suspend fun verify(args: Args): Boolean
 }
 
-data class Clarification(val question: String, val options: List<String> = emptyList())
+/**
+ * Вопрос-уточнение от инструмента. options — подписи вариантов выбора;
+ * optionIds — id записей для каждого варианта (если инструмент выбирает
+ * запись по id); allowAll — можно ответить «оба»/«все», инструмент умеет all.
+ */
+data class Clarification(
+    val question: String,
+    val options: List<String> = emptyList(),
+    val optionIds: List<Long> = emptyList(),
+    val allowAll: Boolean = false,
+)
 
 /** Инструмент, который отказывается выполняться без уточнения. */
 interface Clarifiable {

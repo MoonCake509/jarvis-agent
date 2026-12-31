@@ -103,7 +103,7 @@ class NotificationActions(
         val reminder = store.reminder(id) ?: return NotificationActionResult.NOOP
         if (reminder.done) return NotificationActionResult.NOOP
         // Отдельного инструмента reminder.complete нет: done = true делает ReminderCancelTool.
-        val result = ReminderCancelTool(store, scheduler)
+        val result = ReminderCancelTool(store, scheduler, clock)
             .execute(Args.of("id" to ArgValue.Number(id)), UTTERANCE_ID)
         return if (result.ok) NotificationActionResult.DONE else NotificationActionResult.FAILED
     }

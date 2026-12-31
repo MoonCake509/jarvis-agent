@@ -516,4 +516,97 @@ class LocalToolsTest {
         assertEquals("сегодня в 10:00", TimeFormat.dateTime(now.toLocalDate().atTime(10, 0), now))
         assertEquals("завтра в 10:00", TimeFormat.dateTime(tomorrow.atTime(10, 0), now))
     }
+
+    @Test
+    fun reminderCancelAllMarksEverythingDone() {
+        runBlocking {
+            val first = store.addReminder(Reminder(triggerAtMillis = 1_000L, text = "позвонить маме"))
+            val second = store.addReminder(Reminder(triggerAtMillis = 2_000L, text = "позвонить маме"))
+            val tool = ReminderCancelTool(store, scheduler, clock)
+            val args = Args.of("all" to ArgValue.Flag(true))
+
+            assertNull("с all уточнение не нужно", tool.clarify(args))
+            val result = tool.execute(args, "u1")
+
+            assertTrue(result.ok)
+            assertEquals("Отменил напоминаний: 2.", result.message)
+            assertTrue(store.reminder(first.id)!!.done)
+            assertTrue(store.reminder(second.id)!!.done)
+            assertTrue(scheduler.cancelledReminders.containsAll(listOf(first.id, second.id)))
+            assertTrue(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun reminderCancelAllWithNoneSaysNoReminders() {
+        runBlocking {
+            val result = ReminderCancelTool(store, scheduler, clock)
+                .execute(Args.of("all" to ArgValue.Flag(true)), "u1")
+
+            assertTrue(result.ok)
+            assertEquals("Напоминаний нет.", result.message)
+        }
+    }
+
+    @Test
+    fun reminderCancelClarifiesWithTimeAndNumbersIdentical() {
+        runBlocking {
+            val at = now.toLocalDate().atTime(11, 14)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val first = store.addReminder(Reminder(triggerAtMillis = at, text = "позвонить маме"))
+            val second = store.addReminder(Reminder(triggerAtMillis = at, text = "позвонить маме"))
+            val tool = ReminderCancelTool(store, scheduler, clock)
+
+            val clarification = tool.clarify(Args.EMPTY)
+
+            assertNotNull(clarification)
+            assertEquals(2, clarification!!.options.size)
+            assertTrue(clarification.options[0] != clarification.options[1])
+            assertTrue(clarification.options[0].startsWith("1) "))
+            assertTrue(clarification.options[0].contains("позвонить маме"))
+            assertTrue(clarification.options[0].contains("сегодня в 11:14"))
+            assertEquals(listOf(first.id, second.id), clarification.optionIds)
+            assertTrue(clarification.allowAll)
+            assertTrue(clarification.question.contains("1) "))
+        }
+    }
+
+    @Test
+    fun reminderCancelClarifiesDifferentTimesWithoutNumbers() {
+        runBlocking {
+            val ten = now.toLocalDate().atTime(10, 0)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val eleven = now.toLocalDate().atTime(11, 14)
+                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            store.addReminder(Reminder(triggerAtMillis = eleven, text = "позвонить маме"))
+            store.addReminder(Reminder(triggerAtMillis = ten, text = "позвонить маме"))
+            val tool = ReminderCancelTool(store, scheduler, clock)
+
+            val clarification = tool.clarify(Args.EMPTY)
+
+            assertNotNull(clarification)
+            assertEquals(
+                listOf("позвонить маме — сегодня в 10:00", "позвонить маме — сегодня в 11:14"),
+                clarification!!.options,
+            )
+        }
+    }
+
+    @Test
+    fun noteDeleteNumbersIdenticalTextsAndCarriesIds() {
+        runBlocking {
+            val first = store.addNote(Note(text = "купить хлеб", createdAtMillis = clock.nowMillis()))
+            val second = store.addNote(Note(text = "купить хлеб", createdAtMillis = clock.nowMillis()))
+            val tool = NoteDeleteTool(store, clock)
+
+            val clarification = tool.clarify(Args.EMPTY)
+
+            assertNotNull(clarification)
+            assertEquals(2, clarification!!.options.size)
+            assertTrue(clarification.options[0] != clarification.options[1])
+            assertTrue(clarification.options[0].startsWith("1) "))
+            assertEquals(listOf(first.id, second.id), clarification.optionIds)
+            assertTrue(clarification.allowAll)
+        }
+    }
 }

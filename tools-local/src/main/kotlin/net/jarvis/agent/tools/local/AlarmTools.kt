@@ -189,8 +189,13 @@ class AlarmDisableTool(
         if (args.has("id") || args.flag("all") == true) return null
         val targets = resolve(args)
         if (targets.size <= 1) return null
-        val options = targets.map { TimeFormat.time(it.hour, it.minute) }
-        return Clarification("Какой будильник отключить? Подходят: " + options.joinToString(", ") + ".", options)
+        val options = ChoiceLabels.distinct(targets.map { TimeFormat.time(it.hour, it.minute) })
+        return Clarification(
+            question = "Какой будильник отключить? Подходят: " + options.joinToString(", ") + ".",
+            options = options,
+            optionIds = targets.map { it.id },
+            allowAll = true,
+        )
     }
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
@@ -364,8 +369,13 @@ class AlarmRemoveTool(
         if (args.has("id") || args.flag("all") == true) return null
         val targets = resolve(args)
         if (targets.size <= 1) return null
-        val options = targets.map { TimeFormat.time(it.hour, it.minute) }
-        return Clarification("Какой будильник удалить? Подходят: " + options.joinToString(", ") + ".", options)
+        val options = ChoiceLabels.distinct(targets.map { TimeFormat.time(it.hour, it.minute) })
+        return Clarification(
+            question = "Какой будильник удалить? Подходят: " + options.joinToString(", ") + ".",
+            options = options,
+            optionIds = targets.map { it.id },
+            allowAll = true,
+        )
     }
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {

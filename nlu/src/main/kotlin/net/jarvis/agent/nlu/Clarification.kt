@@ -13,6 +13,12 @@ data class ClarificationFill(
     val question: String,
 )
 
+/** Ответ на вопрос-выбор: «оба»/«все» — все варианты, или один вариант по id. */
+sealed class ChoiceFill {
+    object All : ChoiceFill()
+    data class One(val id: Long) : ChoiceFill()
+}
+
 /**
  * Доразбор короткой фразы-ответа на уточнение: «через минуту», «в 7:40»,
  * «на 15 минут», «маме», «про хлеб».
@@ -108,6 +114,84 @@ object ClarificationParser {
         if (!filledAny) return null
         val question = remaining.firstOrNull()?.let { questionFor(toolId, it) } ?: ""
         return ClarificationFill(slots, remaining, question)
+    }
+
+    /** Служебные слова ответа на вопрос-выбор: глагол, название записей, предлоги, вежливость. */
+    private val choiceServiceWords = setOf(
+        "удали", "удалить", "убери", "убрать", "отмени", "отменить", "сотри", "стереть",
+        "напоминание", "напоминания", "напоминаний", "напоминанию", "напоминанием",
+        "заметку", "заметка", "заметки", "заметок", "задачу", "задача", "задачи", "задач",
+        "будильник", "будильники", "будильников", "таймер", "таймеры", "таймеров",
+        "про", "о", "об", "в", "во", "на", "за", "к", "с", "у", "по",
+        "это", "эти", "то", "мне", "пожалуйста", "из", "них", "сразу",
+    )
+
+    /** Слова «все варианты»: «оба», «обе», «все», «все они». */
+    private val choiceAggregates = setOf("оба", "обе", "обоих", "обеих", "все", "они", "всех")
+
+    private val ordinals = mapOf(
+        "первый" to 1, "первая" to 1, "первое" to 1, "первую" to 1, "первого" to 1, "первой" to 1,
+        "второй" to 2, "вторая" to 2, "второе" to 2, "вторую" to 2, "второго" to 2,
+        "третий" to 3, "третья" to 3, "третье" to 3, "третью" to 3, "третьего" to 3,
+        "четвертый" to 4, "четвертая" to 4, "четвертое" to 4, "четвертую" to 4,
+        "пятый" to 5, "пятая" to 5, "пятое" to 5, "пятую" to 5,
+        "шестой" to 6, "шестая" to 6, "шестое" to 6, "шестую" to 6,
+        "седьмой" to 7, "седьмая" to 7, "седьмое" to 7, "седьмую" to 7,
+        "восьмой" to 8, "восьмая" to 8, "восьмое" to 8, "восьмую" to 8,
+        "девятый" to 9, "девятая" to 9, "девятое" to 9, "девятую" to 9,
+        "десятый" to 10, "десятая" to 10, "десятое" to 10, "десятую" to 10,
+    )
+
+    /**
+     * Ответ на вопрос-выбор: «оба»/«все» → все варианты (если инструмент это умеет),
+     * «первое»/«2» → вариант по номеру, совпадение с текстом варианта → этот вариант.
+     * null — фраза не выбрала ни один вариант: агент переспросит тот же вопрос.
+     */
+    fun choose(
+        phrase: String,
+        options: List<String>,
+        optionIds: List<Long>,
+        allowAll: Boolean,
+    ): ChoiceFill? {
+        if (options.isEmpty()) return null
+        val tokens = normalizeChoice(phrase).split(" ").filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return null
+        val meaningful = tokens.filter { it !in choiceServiceWords }
+        if (meaningful.isEmpty()) return null
+        if (meaningful.all { it in choiceAggregates }) {
+            return if (allowAll) ChoiceFill.All else null
+        }
+        val idsReady = optionIds.size == options.size
+        val ordinal = ordinalOf(meaningful)
+        if (ordinal != null) {
+            if (ordinal !in 1..options.size || !idsReady) return null
+            return ChoiceFill.One(optionIds[ordinal - 1])
+        }
+        if (!idsReady) return null
+        val matches = options.indices.filter { index -> matchesChoice(meaningful, options[index]) }
+        if (matches.size != 1) return null
+        return ChoiceFill.One(optionIds[matches[0]])
+    }
+
+    private fun ordinalOf(meaningful: List<String>): Int? {
+        val token = when {
+            meaningful.size == 1 -> meaningful[0]
+            meaningful.size == 2 && meaningful[0] == "номер" -> meaningful[1]
+            else -> return null
+        }
+        return token.toIntOrNull() ?: ordinals[token]
+    }
+
+    private fun matchesChoice(queryTokens: List<String>, option: String): Boolean {
+        val label = normalizeChoice(option)
+        return queryTokens.all { token -> label.contains(token) }
+    }
+
+    private fun normalizeChoice(raw: String): String {
+        return raw.lowercase().replace('ё', 'е')
+            .replace(Regex("[^a-zа-я0-9:.\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     /** Вопрос по оставшемуся слоту — только про него, без повтора уже сказанного. */

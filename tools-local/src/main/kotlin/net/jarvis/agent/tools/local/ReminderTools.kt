@@ -84,13 +84,17 @@ class ReminderCreateTool(
 class ReminderCancelTool(
     private val store: LocalStore,
     private val scheduler: AlarmScheduler,
+    private val clock: Clock = SystemClock,
 ) : Tool, Clarifiable {
 
     override val spec = ToolSpec(
         id = "reminder.cancel",
         title = "отменить напоминание",
         category = ToolCategory.TIME,
-        args = ArgsSchema.of(ArgField("id", ArgType.NUMBER, required = false)),
+        args = ArgsSchema.of(
+            ArgField("id", ArgType.NUMBER, required = false),
+            ArgField("all", ArgType.FLAG, required = false),
+        ),
         level = { _, _ -> 1 },
         offline = true,
         allowedWhenLocked = false,
@@ -100,12 +104,26 @@ class ReminderCancelTool(
     override fun describe(args: Args): String = "отменить напоминание"
 
     override suspend fun clarify(args: Args): Clarification? {
-        if (args.has("id")) return null
+        if (args.has("id") || args.flag("all") == true) return null
         val pending = resolve(args)
         if (pending.size <= 1) return null
-        val options = pending.map { it.text }
-        return Clarification("Какое напоминание отменить? Есть: " + options.joinToString("; ") + ".", options)
+        val options = ChoiceLabels.distinct(pending.map { optionLabel(it) })
+        return Clarification(
+            question = "Какое напоминание отменить? Есть: " + options.joinToString("; ") + ".",
+            options = options,
+            optionIds = pending.map { it.id },
+            allowAll = true,
+        )
     }
+
+    /** Подпись варианта: текст и время, чтобы одинаковые напоминания различались. */
+    private fun optionLabel(reminder: Reminder): String {
+        val moment = at(reminder.triggerAtMillis)
+        return reminder.text + " — " + TimeFormat.dateTime(moment, at(clock.nowMillis()))
+    }
+
+    private fun at(millis: Long): LocalDateTime =
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault())
 
     override suspend fun execute(args: Args, utteranceId: String): ToolResult {
         val targets = resolve(args)
@@ -114,7 +132,8 @@ class ReminderCancelTool(
             store.updateReminder(reminder.copy(done = true))
             scheduler.cancelReminder(reminder.id)
         }
-        val message = if (targets.size == 1) {
+        val all = args.flag("all") == true
+        val message = if (targets.size == 1 && !all) {
             "Напоминание отменено: " + targets[0].text + "."
         } else {
             "Отменил напоминаний: " + targets.size + "."
