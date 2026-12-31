@@ -26,6 +26,10 @@ import net.jarvis.agent.voice.ListeningSession
  * Прозрачная activity виджета: даёт приложению передний план для RECORD_AUDIO,
  * запускает существующую голосовую петлю и закрывается после первого ответа.
  * Главный экран приложения при этом не открывается.
+ *
+ * Блок 15: activity переключает видимое состояние виджета — «слушаю» (акцентная плитка)
+ * до старта распознавания, «ошибка» (красная вспышка) при отказе и обратно в обычное
+ * при завершении или в onDestroy, если activity закрыли посреди захвата.
  */
 class VoiceCaptureActivity : Activity() {
 
@@ -34,6 +38,7 @@ class VoiceCaptureActivity : Activity() {
     private var timeoutJob: Job? = null
     private var started = false
     private var completed = false
+    private var blocked = false
 
     private val container get() = (application as JarvisApp).container
 
@@ -57,6 +62,7 @@ class VoiceCaptureActivity : Activity() {
     private fun startCapture() {
         started = true
         completed = false
+        blocked = false
         val decision = MicCaptureGuard.decide(
             hasRecordAudioPermission = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED,
@@ -64,14 +70,18 @@ class VoiceCaptureActivity : Activity() {
             recognitionAvailable = SpeechRecognizer.isRecognitionAvailable(this),
         )
         if (decision is MicCaptureDecision.Blocked) {
+            blocked = true
             val messageRes = when (decision.reason) {
                 MicCaptureBlock.STT_UNAVAILABLE -> R.string.widget_stt_unavailable
                 else -> R.string.widget_mic_unavailable
             }
             JarvisLog.i("widget", "захват остановлен: " + decision.reason.name)
+            MicWidgetController.showError(this)
             complete(getString(messageRes))
             return
         }
+        // Цвет меняется в момент обработки нажатия — до старта распознавания, а не после ответа.
+        MicWidgetController.showListening(this)
         val controller = container.controller
         val session = WidgetCaptureSession(WidgetCaptureSnapshot.from(controller.state.value))
         stateJob = scope.launch {
@@ -96,6 +106,7 @@ class VoiceCaptureActivity : Activity() {
         if (completed) return
         completed = true
         timeoutJob?.cancel()
+        if (!blocked) MicWidgetController.showIdle(this)
         JarvisLog.i("widget", "голосовой захват: ответ")
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         finish()
@@ -112,6 +123,7 @@ class VoiceCaptureActivity : Activity() {
     override fun onDestroy() {
         if (started && !completed) {
             container.controller.stopVoice()
+            MicWidgetController.showIdle(this)
         }
         timeoutJob?.cancel()
         scope.cancel()

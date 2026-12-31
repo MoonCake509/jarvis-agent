@@ -2,10 +2,13 @@ package net.jarvis.agent.widget
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 
-/** Провайдер виджета 1x1: обновляет RemoteViews при добавлении, включении и восстановлении системой. */
+/**
+ * Провайдер виджета 1x1: onUpdate/onEnabled всегда возвращают обычный цвет (добавление,
+ * перезагрузка, обновление приложения), а onReceive принимает страховочный таймаут нажатия.
+ */
 class MicWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(
@@ -13,22 +16,22 @@ class MicWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        update(context, appWidgetManager, appWidgetIds)
+        MicWidgetController.resetOnUpdate(context)
     }
 
     override fun onEnabled(context: Context) {
-        val manager = AppWidgetManager.getInstance(context) ?: return
-        val ids = manager.getAppWidgetIds(ComponentName(context, MicWidgetProvider::class.java))
-        update(context, manager, ids)
+        MicWidgetController.resetOnUpdate(context)
     }
 
-    private fun update(
-        context: Context,
-        appWidgetManager: AppWidgetManager,
-        appWidgetIds: IntArray,
-    ) {
-        if (appWidgetIds.isEmpty()) return
-        val views = MicWidgetViews.build(context)
-        appWidgetIds.forEach { id -> appWidgetManager.updateAppWidget(id, views) }
+    override fun onDisabled(context: Context) {
+        MicWidgetController.onDisabled(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == MicWidgetController.ACTION_SAFETY_TIMEOUT) {
+            MicWidgetController.onSafetyTimeout(context)
+            return
+        }
+        super.onReceive(context, intent)
     }
 }
