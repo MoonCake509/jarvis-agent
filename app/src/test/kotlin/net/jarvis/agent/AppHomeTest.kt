@@ -74,6 +74,18 @@ class AppHomeTest {
     }
 
     @Test
+    fun transportRefusesPublicHttp() {
+        settings.save(AppSettings(homeBaseUrl = "http://example.com:8123"))
+        tokens.save("token")
+        val transport = AppHomeTransport(home, 300L)
+
+        val result = runBlocking { transport.get("/api/states") }
+
+        assertTrue(result is HomeTransportResult.Network)
+        assertEquals("not_configured", (result as HomeTransportResult.Network).reason)
+    }
+
+    @Test
     fun transportWithSettingsReportsNetworkFailure() {
         settings.save(AppSettings(homeBaseUrl = "http://127.0.0.1:9"))
         tokens.save("token")

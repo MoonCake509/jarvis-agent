@@ -1,5 +1,7 @@
 package net.jarvis.agent.settings
 
+import net.jarvis.agent.core.AddressVerdict
+import net.jarvis.agent.core.NetworkAddress
 import net.jarvis.agent.llm.LlmProvider
 import net.jarvis.agent.llm.LlmSettings
 
@@ -22,7 +24,7 @@ class AppLlmSettings(
 
     override fun providers(): List<LlmProvider> {
         val saved = store.load()
-        return saved.llmProviders.map { entry -> provider(entry, saved) }
+        return saved.llmProviders.mapNotNull { entry -> provider(entry, saved) }
     }
 
     override fun select(name: String): Boolean {
@@ -40,11 +42,15 @@ class AppLlmSettings(
         if (provider.token.isNotBlank()) tokens.save(provider.token)
     }
 
-    private fun provider(entry: LlmProviderEntry, saved: AppSettings): LlmProvider = LlmProvider(
-        name = entry.name,
-        baseUrl = entry.baseUrl,
-        model = entry.model,
-        token = tokens.token().orEmpty(),
-        timeoutMillis = saved.llmTimeoutMillis,
-    )
+    /** http:// к внешнему адресу не пускаем даже из старых настроек (блок 17). */
+    private fun provider(entry: LlmProviderEntry, saved: AppSettings): LlmProvider? {
+        if (NetworkAddress.check(entry.baseUrl) is AddressVerdict.Reject) return null
+        return LlmProvider(
+            name = entry.name,
+            baseUrl = entry.baseUrl,
+            model = entry.model,
+            token = tokens.token().orEmpty(),
+            timeoutMillis = saved.llmTimeoutMillis,
+        )
+    }
 }

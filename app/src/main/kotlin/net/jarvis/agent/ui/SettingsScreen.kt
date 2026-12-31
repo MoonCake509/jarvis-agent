@@ -122,10 +122,18 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = llmBaseUrl,
                     onValueChange = { llmBaseUrl = it },
-                    label = { Text("Адрес шлюза") },
+                    label = { Text("Адрес шлюза (https://)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (llmBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
+                item {
+                    Hint(
+                        "http:// без шифрования — только для доверенной домашней сети; " +
+                            "для внешнего адреса нужен https://.",
+                    )
+                }
             }
             item {
                 OutlinedTextField(
@@ -156,6 +164,9 @@ fun SettingsScreen(
                     )
                 }
             }
+            if (state.llmError.isNotBlank()) {
+                item { Hint(state.llmError) }
+            }
             item {
                 Hint(
                     if (state.llmConfigured) {
@@ -171,10 +182,18 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = serverBaseUrl,
                     onValueChange = { serverBaseUrl = it },
-                    label = { Text("Адрес сервера") },
+                    label = { Text("Адрес сервера (https://; дома можно http://)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (serverBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
+                item {
+                    Hint(
+                        "http:// работает только в домашней сети и без шифрования: " +
+                            "токен и данные идут открыто. Для внешнего адреса нужен https://.",
+                    )
+                }
             }
             item {
                 OutlinedTextField(
@@ -195,6 +214,9 @@ fun SettingsScreen(
                         },
                     )
                 }
+            }
+            if (state.serverError.isNotBlank()) {
+                item { Hint(state.serverError) }
             }
             item {
                 Hint(
@@ -246,10 +268,18 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = homeBaseUrl,
                     onValueChange = { homeBaseUrl = it },
-                    label = { Text("Адрес Home Assistant") },
+                    label = { Text("Адрес Home Assistant (https://; дома можно http://)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (homeBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
+                item {
+                    Hint(
+                        "http:// работает только в домашней сети и без шифрования: " +
+                            "токен идёт открыто. Для внешнего адреса нужен https://.",
+                    )
+                }
             }
             item {
                 OutlinedTextField(
@@ -270,6 +300,9 @@ fun SettingsScreen(
                         },
                     )
                 }
+            }
+            if (state.homeError.isNotBlank()) {
+                item { Hint(state.homeError) }
             }
             item {
                 Hint(

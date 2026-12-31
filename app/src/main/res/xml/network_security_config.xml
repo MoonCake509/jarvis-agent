@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Блок 17, ADR-084: Android при targetSdk 35 сам блокирует http:// (cleartext).
+    Настройки допускают http:// только к домашним адресам (192.168…, 10…,
+    172.16…31…, localhost, *.local) — это проверяет NetworkAddress при сохранении
+    и перед запросом; для внешних адресов нужен https://.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

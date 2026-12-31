@@ -1,6 +1,8 @@
 package net.jarvis.agent.settings
 
+import net.jarvis.agent.core.AddressVerdict
 import net.jarvis.agent.core.GateConfig
+import net.jarvis.agent.core.NetworkAddress
 import net.jarvis.agent.core.ToolRegistry
 import net.jarvis.agent.voice.VoiceSettings
 
@@ -15,10 +17,13 @@ data class SettingsUiState(
     val llmModel: String = "",
     val llmTokenSaved: Boolean = false,
     val llmConfigured: Boolean = false,
+    /** Почему адрес шлюза не сохранён (нужен https и т. п.); пусто — ошибки нет. */
+    val llmError: String = "",
     val telegramApiId: String = "",
     val serverBaseUrl: String = "",
     val serverTokenSaved: Boolean = false,
     val serverConfigured: Boolean = false,
+    val serverError: String = "",
     val statementUri: String? = null,
     val syncEnabled: Boolean = false,
     val syncIntervalMinutes: Int = AppSettings.DEFAULT_SYNC_INTERVAL_MINUTES,
@@ -27,6 +32,7 @@ data class SettingsUiState(
     val homeBaseUrl: String = "",
     val homeTokenSaved: Boolean = false,
     val homeConfigured: Boolean = false,
+    val homeError: String = "",
     val quietEnabled: Boolean = true,
     val quietFromHour: Int = AppSettings.DEFAULT_QUIET_FROM_HOUR,
     val quietToHour: Int = AppSettings.DEFAULT_QUIET_TO_HOUR,
@@ -60,6 +66,10 @@ class SettingsController(
     private val onSyncChanged: (() -> Unit)? = null,
 ) {
 
+    private var lastLlmError: String = ""
+    private var lastServerError: String = ""
+    private var lastHomeError: String = ""
+
     fun state(): SettingsUiState {
         val saved = store.load()
         val announced = registry.all().filter { it.spec.announced }
@@ -86,10 +96,12 @@ class SettingsController(
             llmTokenSaved = tokenSaved,
             llmConfigured = provider != null && provider.baseUrl.isNotBlank() &&
                 provider.model.isNotBlank() && tokenSaved,
+            llmError = lastLlmError,
             telegramApiId = saved.telegramApiId.orEmpty(),
             serverBaseUrl = serverBaseUrl,
             serverTokenSaved = serverTokenSaved,
             serverConfigured = serverBaseUrl.isNotBlank() && serverTokenSaved,
+            serverError = lastServerError,
             statementUri = saved.statementUri,
             syncEnabled = saved.syncEnabled,
             syncIntervalMinutes = saved.syncIntervalMinutes,
@@ -97,6 +109,7 @@ class SettingsController(
             homeBaseUrl = homeBaseUrl,
             homeTokenSaved = homeTokenSaved,
             homeConfigured = homeBaseUrl.isNotBlank() && homeTokenSaved,
+            homeError = lastHomeError,
             quietEnabled = saved.quietEnabled,
             quietFromHour = saved.quietFromHour,
             quietToHour = saved.quietToHour,
@@ -133,12 +146,20 @@ class SettingsController(
      * Адрес и модель шлюза — в настройках, токен — в Keystore. Пустой токен
      * сохранённый не трогает: чтобы сменить токен, введи новый.
      */
-    fun saveLlm(baseUrl: String, model: String, token: String) {
+    fun saveLlm(baseUrl: String, model: String, token: String): Boolean {
+        val base = baseUrl.trim()
+        val rejected = addressRejection(base)
+        if (rejected != null) {
+            lastLlmError = rejected
+            return false
+        }
+        lastLlmError = ""
         val saved = store.load()
-        val entry = LlmProviderEntry(DEFAULT_PROVIDER, baseUrl.trim(), model.trim())
+        val entry = LlmProviderEntry(DEFAULT_PROVIDER, base, model.trim())
         val updated = saved.llmProviders.filterNot { it.name == DEFAULT_PROVIDER } + entry
         store.save(saved.copy(llmProviders = updated, llmProvider = DEFAULT_PROVIDER))
         if (token.isNotBlank()) tokens?.save(token.trim())
+        return true
     }
 
     fun clearLlmToken() {
@@ -154,9 +175,17 @@ class SettingsController(
      * Адрес сервера Jarvis — в настройках, токен — в Keystore под своим ключом.
      * Пустой токен сохранённый не трогает.
      */
-    fun saveServer(baseUrl: String, token: String) {
-        store.save(store.load().copy(serverBaseUrl = baseUrl.trim()))
+    fun saveServer(baseUrl: String, token: String): Boolean {
+        val base = baseUrl.trim()
+        val rejected = addressRejection(base)
+        if (rejected != null) {
+            lastServerError = rejected
+            return false
+        }
+        lastServerError = ""
+        store.save(store.load().copy(serverBaseUrl = base))
         if (token.isNotBlank()) serverTokens?.save(token.trim())
+        return true
     }
 
     fun clearServerToken() {
@@ -181,9 +210,17 @@ class SettingsController(
     }
 
     /** Адрес Home Assistant — в настройках, токен — в Keystore под своим ключом. */
-    fun saveHome(baseUrl: String, token: String) {
-        store.save(store.load().copy(homeBaseUrl = baseUrl.trim()))
+    fun saveHome(baseUrl: String, token: String): Boolean {
+        val base = baseUrl.trim()
+        val rejected = addressRejection(base)
+        if (rejected != null) {
+            lastHomeError = rejected
+            return false
+        }
+        lastHomeError = ""
+        store.save(store.load().copy(homeBaseUrl = base))
         if (token.isNotBlank()) homeTokens?.save(token.trim())
+        return true
     }
 
     fun clearHomeToken() {
@@ -206,6 +243,10 @@ class SettingsController(
     fun setStatementUri(uri: String) {
         store.save(store.load().copy(statementUri = uri))
     }
+
+    /** Текст отказа по адресу или null, если адрес подходит (или пустой). */
+    private fun addressRejection(baseUrl: String): String? =
+        (NetworkAddress.check(baseUrl) as? AddressVerdict.Reject)?.message
 
     private companion object {
         const val DEFAULT_PROVIDER = "шлюз"

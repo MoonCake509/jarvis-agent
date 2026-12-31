@@ -1,7 +1,9 @@
 package net.jarvis.agent
 
+import net.jarvis.agent.bridge.AppServerSettings
 import net.jarvis.agent.settings.AppSettings
 import net.jarvis.agent.settings.InMemorySettingsStore
+import net.jarvis.agent.settings.InMemoryTokenStore
 import net.jarvis.agent.settings.SettingsController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,6 +107,86 @@ class SettingsControllerTest {
 
         assertFalse(harness.gateConfig.strict)
         assertFalse(store.load().strictMode)
+    }
+
+    // --- Блок 17: http:// только в домашней сети, для внешних адресов нужен https ---
+
+    @Test
+    fun serverAcceptsHttpsAndPrivateHttp() {
+        val store = InMemorySettingsStore()
+        val tokens = InMemoryTokenStore()
+        val harness = Harness()
+        val settings = SettingsController(
+            store, FakeVoiceSettings(), harness.gateConfig, harness.registry,
+            serverTokens = tokens,
+        )
+
+        assertTrue(settings.saveServer("https://jarvis.example.com", "tok"))
+        assertEquals("https://jarvis.example.com", store.load().serverBaseUrl)
+        assertTrue(settings.saveServer("http://192.168.1.10:8150", ""))
+        assertEquals("http://192.168.1.10:8150", store.load().serverBaseUrl)
+        assertEquals("", settings.state().serverError)
+        assertEquals("tok", tokens.token())
+    }
+
+    @Test
+    fun publicHttpIsRejectedWithHttpsMessage() {
+        val store = InMemorySettingsStore()
+        val serverTokens = InMemoryTokenStore()
+        val homeTokens = InMemoryTokenStore()
+        val llmTokens = InMemoryTokenStore()
+        val harness = Harness()
+        val settings = SettingsController(
+            store, FakeVoiceSettings(), harness.gateConfig, harness.registry,
+            tokens = llmTokens, serverTokens = serverTokens, homeTokens = homeTokens,
+        )
+
+        assertFalse(settings.saveServer("http://example.com:8150", "secret"))
+        assertNull(store.load().serverBaseUrl)
+        assertNull(serverTokens.token())
+        assertTrue(settings.state().serverError.contains("Нужен https"))
+
+        assertFalse(settings.saveHome("http://ha.example.com:8123", "secret"))
+        assertNull(store.load().homeBaseUrl)
+        assertNull(homeTokens.token())
+        assertTrue(settings.state().homeError.contains("Нужен https"))
+
+        assertFalse(settings.saveLlm("http://api.example.com/v1", "model", "secret"))
+        assertTrue(store.load().llmProviders.isEmpty())
+        assertNull(llmTokens.token())
+        assertTrue(settings.state().llmError.contains("Нужен https"))
+
+        assertTrue(settings.saveServer("https://jarvis.example.com", "tok"))
+        assertEquals("", settings.state().serverError)
+    }
+
+    @Test
+    fun homeAcceptsPrivateHttpAndLocalName() {
+        val store = InMemorySettingsStore()
+        val homeTokens = InMemoryTokenStore()
+        val harness = Harness()
+        val settings = SettingsController(
+            store, FakeVoiceSettings(), harness.gateConfig, harness.registry,
+            homeTokens = homeTokens,
+        )
+
+        assertTrue(settings.saveHome("http://homeassistant.local:8123", "tok"))
+        assertEquals("http://homeassistant.local:8123", store.load().homeBaseUrl)
+        assertTrue(settings.saveHome("http://10.0.0.5:8123", ""))
+        assertEquals("http://10.0.0.5:8123", store.load().homeBaseUrl)
+        assertEquals("", settings.state().homeError)
+    }
+
+    @Test
+    fun appServerSettingsIgnorePublicHttp() {
+        val store = InMemorySettingsStore(AppSettings(serverBaseUrl = "http://example.com:8150"))
+        val tokens = InMemoryTokenStore()
+        tokens.save("secret")
+
+        assertNull(AppServerSettings(store, tokens).endpoint())
+
+        store.save(store.load().copy(serverBaseUrl = "http://192.168.1.10:8150"))
+        assertEquals("http://192.168.1.10:8150", AppServerSettings(store, tokens).endpoint()!!.baseUrl)
     }
 
     @Test

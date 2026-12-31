@@ -1,5 +1,7 @@
 package net.jarvis.agent.bridge
 
+import net.jarvis.agent.core.AddressVerdict
+import net.jarvis.agent.core.NetworkAddress
 import net.jarvis.agent.settings.SettingsStore
 import net.jarvis.agent.settings.TokenStore
 import net.jarvis.agent.tools.home.HomeSettings
@@ -42,6 +44,8 @@ class AppHomeTransport(
         val url = settings.baseUrl()?.trim().orEmpty()
         val token = settings.token()?.trim().orEmpty()
         if (url.isEmpty() || token.isEmpty()) return null
+        // http:// к внешнему адресу не пускаем даже из старых настроек (блок 17).
+        if (NetworkAddress.check(url) is AddressVerdict.Reject) return null
         return HttpHomeTransport(url, token, timeoutMillis)
     }
 }

@@ -1,5 +1,7 @@
 package net.jarvis.agent.bridge
 
+import net.jarvis.agent.core.AddressVerdict
+import net.jarvis.agent.core.NetworkAddress
 import net.jarvis.agent.server.ServerEndpoint
 import net.jarvis.agent.server.ServerSettings
 import net.jarvis.agent.settings.SettingsStore
@@ -19,6 +21,8 @@ class AppServerSettings(
         val baseUrl = store.load().serverBaseUrl?.trim().orEmpty()
         val token = tokens.token()?.trim().orEmpty()
         if (baseUrl.isEmpty() || token.isEmpty()) return null
+        // http:// к внешнему адресу не пускаем даже из старых настроек (блок 17).
+        if (NetworkAddress.check(baseUrl) is AddressVerdict.Reject) return null
         return ServerEndpoint(baseUrl = baseUrl, token = token)
     }
 }
