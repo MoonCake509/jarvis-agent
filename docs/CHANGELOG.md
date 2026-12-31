@@ -7,11 +7,11 @@
 versionCode 14. Подпись та же, что у 1.0.0–1.0.6: CN=Jarvis Release. Тег `v1.0.7`.
 
 - Виджет «Джарвис — микрофон» показывает, сработало ли нажатие (ADR-084): при тапе плитка становится акцентно-синей с белой иконкой-волной («слушаю»), после ответа, таймаута или закрытия захвата возвращается к тёмной плитке с микрофоном; нет разрешения / микрофон запрещён ОС / нет распознавания — короткая красная вспышка 1,5 с и прежний тост.
-- Три состояния (`MicWidgetState`: `IDLE`, `LISTENING`, `ERROR`) и чистая логика `MicWidgetLogic` (переходы и дедлайны), `MicWidgetVisuals`/`MicWidgetViews` (цвета, иконки, вызовы RemoteViews по id), `MicWidgetController` (`SharedPreferences`, `AppWidgetManager.updateAppWidget`, страховочный таймаут 25 с через `AlarmManager`).
-- Повторный тап во время прослушивания перезапускает захват в той же `singleTop`-activity (`onNewIntent`): цвет остаётся «слушаю», дедлайн продлевается, второго захвата нет.
+- Три состояния (`MicWidgetState`: `IDLE`, `LISTENING`, `ERROR`) и чистая логика `MicWidgetLogic` (переходы и дедлайны), `MicWidgetVisuals`/`MicWidgetViews` (цвета, иконки, вызовы RemoteViews по id), `MicWidgetController` (`SharedPreferences`, `AppWidgetManager.updateAppWidget`; возврат в обычный цвет по дедлайну: `Handler` в живом процессе — точные 1,5 с красной вспышки и 25 с «слушаю», плюс `AlarmManager` как страховка, если процесс убьют).
+- Повторный тап по виджету во время прослушивания второй захват не запускает: на эмуляторе тап поглощает прозрачная `VoiceCaptureActivity` (в логе нет второго `START`, плитка остаётся синей и гаснет после ответа или таймаута 20 с); ветка `onNewIntent` для `singleTop`-activity сохранена — если activity перезапустят с тем же intent, захват начинается заново с новым дедлайном. Цвет не залипает.
 - `onUpdate`/`onEnabled`/перезагрузка/обновление приложения всегда возвращают обычный цвет; `onDisabled` снимает таймер.
 - Клик по-прежнему — `PendingIntent.getActivity` на прозрачную `VoiceCaptureActivity` (ADR-083): главный экран не открывается, тост и голос не менялись.
-- Тесты: gradle.bat test --rerun-tasks — BUILD SUCCESSFUL за 3 мин 49 с (229 с), 511 задач (511 выполнено); 4428 прогонов, 2214 разных теста в 104 наборах (208 XML-файлов), 0 падений, 0 ошибок, 0 пропусков; 21 новый тест: MicWidgetStateTest — 11, MicWidgetVisualsTest — 10
+- Тесты: gradle.bat test --rerun-tasks — 4428 прогонов, 2214 разных теста (208 XML-файлов, 104 набора в debug- и release-вариантах), 0 падений / 0 ошибок / 0 пропусков; новые `MicWidgetStateTest` (11) и `MicWidgetVisualsTest` (10).
 
 ## 1.0.6 — 31 декабря 2026 (блок 14)
 
