@@ -21,9 +21,9 @@ object TimeFormat {
         val seconds = totalSeconds % 60L
         val parts = mutableListOf<String>()
         if (hours > 0) parts += hours.toString() + " " + plural(hours, "час", "часа", "часов")
-        if (minutes > 0) parts += minutes.toString() + " " + plural(minutes, "минута", "минуты", "минут")
+        if (minutes > 0) parts += minutes.toString() + " " + plural(minutes, "минуту", "минуты", "минут")
         if (hours == 0L && minutes == 0L && seconds > 0) {
-            parts += seconds.toString() + " " + plural(seconds, "секунда", "секунды", "секунд")
+            parts += seconds.toString() + " " + plural(seconds, "секунду", "секунды", "секунд")
         }
         return parts.joinToString(" ")
     }

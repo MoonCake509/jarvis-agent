@@ -506,8 +506,9 @@ class LocalToolsTest {
     fun timeFormatDuration() {
         assertEquals("15 минут", TimeFormat.duration(15L * 60_000L))
         assertEquals("1 час 30 минут", TimeFormat.duration(90L * 60_000L))
-        assertEquals("1 минута", TimeFormat.duration(60_000L))
+        assertEquals("1 минуту", TimeFormat.duration(60_000L))
         assertEquals("2 минуты", TimeFormat.duration(120_000L))
+        assertEquals("1 секунду", TimeFormat.duration(1_000L))
     }
 
     @Test
