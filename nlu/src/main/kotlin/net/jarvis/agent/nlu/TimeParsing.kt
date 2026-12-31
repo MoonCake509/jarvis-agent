@@ -102,6 +102,13 @@ object DurationParser {
 
     private val pattern = Regex("(\\d+)\\s*(час(?:а|ов|у)?|минут(?:ы|у|ам)?|мин|секунд(?:ы|у|ам)?|сек)")
 
+    /** «Несколько минут», «пару часов» — это не длительность, такие фразы не угадываем. */
+    private val vague = Regex("(^|\\s)(несколько|пару|пара|сколько|много|чуть|примерно)(\\s|$)")
+
+    private val hourAlone = Regex("(^|\\s)час(а|у|ов|ами|ом)?(\\s|$)")
+    private val minuteAlone = Regex("(^|\\s)минут(а|ы|у|ам|ами|ой)?(\\s|$)")
+    private val secondAlone = Regex("(^|\\s)секунд(а|ы|у|ам|ами|ой)?(\\s|$)")
+
     fun parse(text: String): Long? {
         val digits = Numbers.wordsToDigits(text)
         var total = 0L
@@ -118,10 +125,13 @@ object DurationParser {
         }
         if (found) return total
         val lower = text.lowercase()
+        if (vague.containsMatchIn(lower)) return null
         return when {
-            lower.contains("полтора часа") -> 90L * 60_000L
+            lower.contains("полтора часа") || lower.contains("полторы часа") -> 90L * 60_000L
             lower.contains("полчаса") -> 30L * 60_000L
-            Regex("(^|\\s)час(\\s|$)").containsMatchIn(lower) -> 60L * 60_000L
+            hourAlone.containsMatchIn(lower) -> 60L * 60_000L
+            minuteAlone.containsMatchIn(lower) -> 60_000L
+            secondAlone.containsMatchIn(lower) -> 1_000L
             else -> null
         }
     }
@@ -158,4 +168,52 @@ object DateParser {
         }
         return null
     }
+}
+
+/** Относительное время: «через минуту», «через 5 минут», «через полчаса», «через два часа». */
+data class RelativeMatch(val durationMillis: Long, val startIndex: Int, val endIndex: Int)
+
+object RelativeTimeParser {
+
+    private val lead = setOf("через")
+
+    private val numberWords: Set<String> = Numbers.units.keys + Numbers.tens.keys + Numbers.hundreds.keys
+
+    private val unitWords = setOf(
+        "минут", "минуты", "минуту", "минутам", "минутой", "мин",
+        "час", "часа", "часов", "часу", "часами", "часов",
+        "секунд", "секунды", "секунду", "секундам", "секундой", "сек",
+    )
+
+    private val specialWords = setOf("полчаса", "полчасика", "полтора", "полторы")
+
+    /**
+     * Ищет «через …» и отдаёт длительность в миллисекундах вместе с занимаемыми токенами,
+     * чтобы вызывающий мог убрать их из текста команды. Ноль и мусор («через ноль минут»)
+     * возвращают null: агент переспросит, а не упадёт.
+     */
+    fun scan(tokens: List<String>): RelativeMatch? {
+        val start = tokens.indexOfFirst { it in lead }
+        if (start < 0) return null
+        var index = start + 1
+        var end = -1
+        while (index < tokens.size) {
+            val token = tokens[index]
+            val numeric = token.toIntOrNull() != null || token in numberWords
+            if (numeric || token in unitWords || token in specialWords) {
+                end = index
+                index++
+            } else {
+                break
+            }
+        }
+        if (end < start + 1) return null
+        val phrase = tokens.subList(start + 1, end + 1).joinToString(" ")
+        val millis = DurationParser.parse(phrase) ?: return null
+        if (millis <= 0L) return null
+        return RelativeMatch(millis, start, end)
+    }
+
+    fun parse(text: String): Long? =
+        scan(text.split(" ").filter { it.isNotBlank() })?.durationMillis
 }

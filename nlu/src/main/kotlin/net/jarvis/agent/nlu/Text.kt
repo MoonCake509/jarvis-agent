@@ -46,6 +46,13 @@ object Normalizer {
 
     private val fillers = setOf("джарвис", "пожалуйста", "слушай", "эй", "ну")
 
+    /**
+     * Первое слово фразы — инфинитив («позвонить маме»): такая фраза чаще бывает
+     * ответом на уточнение, чем новой командой.
+     */
+    fun isInfinitive(token: String): Boolean =
+        verbFixes.containsKey(token.trim().lowercase().replace('ё', 'е'))
+
     fun normalize(raw: String): String {
         var text = raw.lowercase().replace('ё', 'е')
         text = text.replace(Regex("[^a-zа-я0-9:.]"), " ")

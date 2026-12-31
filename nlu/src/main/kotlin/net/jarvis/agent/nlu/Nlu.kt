@@ -156,22 +156,36 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         if (alarmList.find(c.text) != null) return c.command("alarm.list", emptyMap())
         if (alarmCreate.find(c.text) != null) return buildAlarmCreate(c)
         if (alarmBare.find(c.text) != null) {
-            return if (TimeScanner.scan(c.tokens) != null) buildAlarmCreate(c) else c.command("alarm.list", emptyMap())
+            val hasMoment = TimeScanner.scan(c.tokens) != null || RelativeTimeParser.scan(c.tokens) != null
+            return if (hasMoment) buildAlarmCreate(c) else c.command("alarm.list", emptyMap())
         }
         return null
     }
 
     private fun buildAlarmCreate(c: Ctx): ParseResult {
-        val time = TimeScanner.scan(c.tokens)
-            ?: return c.clarify("На какое время поставить будильник?", "время")
-        val slots = mutableMapOf<String, Slot>(
-            "hour" to Slot.Number(time.hour.toLong()),
-            "minute" to Slot.Number(time.minute.toLong()),
-        )
+        val slots = mutableMapOf<String, Slot>()
         when {
             c.text.contains("по будням") -> slots["daysMask"] = Slot.Number(31L)
             c.text.contains("каждый день") || c.text.contains("ежедневно") -> slots["daysMask"] = Slot.Number(127L)
         }
+        val time = TimeScanner.scan(c.tokens)
+        if (time == null) {
+            val relative = RelativeTimeParser.scan(c.tokens)
+            if (relative != null) {
+                val target = c.now.plusNanos(relative.durationMillis * 1_000_000L)
+                slots["hour"] = Slot.Number(target.hour.toLong())
+                slots["minute"] = Slot.Number(target.minute.toLong())
+                if (target.toLocalDate() != c.now.toLocalDate()) {
+                    slots["dateEpochDay"] = Slot.Number(target.toLocalDate().toEpochDay())
+                }
+                return c.command("alarm.create", slots)
+            }
+            val date = DateParser.find(c.text, c.now)
+            if (date != null) slots["dateEpochDay"] = Slot.Number(date.toEpochDay())
+            return c.clarify("На какое время поставить будильник?", "alarm.create", slots, "время")
+        }
+        slots["hour"] = Slot.Number(time.hour.toLong())
+        slots["minute"] = Slot.Number(time.minute.toLong())
         val date = DateParser.find(c.text, c.now)
         if (date != null) slots["dateEpochDay"] = Slot.Number(date.toEpochDay())
         return c.command("alarm.create", slots)
@@ -207,12 +221,26 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             if (c.text.contains("все")) slots["all"] = Slot.Flag(true)
             return c.command("timer.cancel", slots)
         }
+        if (c.text.contains("таймер")) {
+            val relative = RelativeTimeParser.scan(c.tokens)
+            if (relative != null) {
+                return c.command("timer.create", mapOf("durationMillis" to Slot.Number(relative.durationMillis)))
+            }
+            // «таймер через ноль минут»: длительность не поняли — переспрашиваем, а не молчим.
+            if (c.tokens.contains("через")) {
+                return c.clarify("На сколько поставить таймер?", "timer.create", emptyMap(), "длительность")
+            }
+        }
         if (timerCreate.find(c.text) != null) {
             val duration = DurationParser.parse(c.text)
-                ?: return c.clarify("На сколько поставить таймер?", "длительность")
+            if (duration == null || duration <= 0L) {
+                return c.clarify("На сколько поставить таймер?", "timer.create", emptyMap(), "длительность")
+            }
             return c.command("timer.create", mapOf("durationMillis" to Slot.Number(duration)))
         }
-        if (timerBare.matches(c.text)) return c.clarify("На сколько поставить таймер?", "длительность")
+        if (timerBare.matches(c.text)) {
+            return c.clarify("На сколько поставить таймер?", "timer.create", emptyMap(), "длительность")
+        }
         return null
     }
 
@@ -220,7 +248,9 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         val match = reminder.find(c.text) ?: return null
         val tailText = match.groupValues[1].trim()
         val tokens = tailText.split(" ").filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return c.clarify("О чём напомнить и во сколько?", "время", "текст")
+        if (tokens.isEmpty()) {
+            return c.clarify("О чём напомнить и во сколько?", "reminder.create", emptyMap(), "время", "текст")
+        }
 
         val exclude = mutableSetOf<Int>()
         tokens.forEachIndexed { index, token ->
@@ -230,19 +260,43 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         if (time != null) {
             for (index in time.startIndex..time.endIndex) exclude += index
         }
+        val relative = if (time == null) RelativeTimeParser.scan(tokens) else null
+        if (relative != null) {
+            for (index in relative.startIndex..relative.endIndex) exclude += index
+        }
         var text = tokens.filterIndexed { index, _ -> index !in exclude }.joinToString(" ").trim()
         text = text.removePrefix("что ").removePrefix("мне ").trim()
 
-        if (time == null) return c.clarify("Во сколько напомнить?", "время")
-        if (text.isEmpty()) return c.clarify("О чём напомнить?", "текст")
-
-        var date = DateParser.find(tailText, c.now) ?: c.now.toLocalDate()
-        var trigger = date.atTime(time.hour, time.minute)
-        if (trigger.isBefore(c.now)) {
-            date = date.plusDays(1)
-            trigger = date.atTime(time.hour, time.minute)
+        if (time == null && relative == null) {
+            val known: Map<String, Slot> = if (text.isEmpty()) emptyMap() else mapOf("text" to Slot.Text(text))
+            return c.clarify("Во сколько напомнить?", "reminder.create", known, "время")
         }
-        val millis = trigger.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+        val millis = when {
+            relative != null -> c.now.plusNanos(relative.durationMillis * 1_000_000L)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            time != null -> {
+                var date = DateParser.find(tailText, c.now) ?: c.now.toLocalDate()
+                var trigger = date.atTime(time.hour, time.minute)
+                if (trigger.isBefore(c.now)) {
+                    date = date.plusDays(1)
+                    trigger = date.atTime(time.hour, time.minute)
+                }
+                trigger.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }
+            else -> return null
+        }
+
+        if (text.isEmpty()) {
+            return c.clarify(
+                "О чём напомнить?",
+                "reminder.create",
+                mapOf("triggerAtMillis" to Slot.Number(millis)),
+                "текст",
+            )
+        }
         return c.command(
             "reminder.create",
             mapOf(
@@ -259,7 +313,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
                 .removeSuffix("голосом")
                 .removePrefix(":")
                 .trim()
-            if (tail.isEmpty()) return c.clarify("Что записать в заметку?", "текст")
+            if (tail.isEmpty()) return c.clarify("Что записать в заметку?", "note.create", emptyMap(), "текст")
             return c.command("note.create", mapOf("text" to Slot.Text(tail.removePrefix("что ").trim())))
         }
         val deleteMatch = noteDelete.find(c.text)
@@ -276,17 +330,17 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
         val createMatch = noteCreate.find(c.text)
         if (createMatch != null) {
             val text = createMatch.groupValues[1].trim().removePrefix("что ").trim()
-            if (text.isEmpty()) return c.clarify("Что записать в заметку?", "текст")
+            if (text.isEmpty()) return c.clarify("Что записать в заметку?", "note.create", emptyMap(), "текст")
             return c.command("note.create", mapOf("text" to Slot.Text(text)))
         }
         return null
     }
 
     private fun matchCall(c: Ctx): ParseResult? {
-        if (callBare.matches(c.text)) return c.clarify("Кому позвонить?", "контакт")
+        if (callBare.matches(c.text)) return c.clarify("Кому позвонить?", "call.dial", emptyMap(), "контакт")
         val match = call.find(c.text) ?: return null
         var tail = match.groupValues[1].trim()
-        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "контакт")
+        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "call.dial", emptyMap(), "контакт")
         val slots = mutableMapOf<String, Slot>()
         if (tail.contains("видео")) {
             slots["video"] = Slot.Flag(true)
@@ -300,7 +354,7 @@ class Nlu(private val now: () -> LocalDateTime = { LocalDateTime.now() }) {
             slots["lastNumber"] = Slot.Flag(true)
             return c.command("call.dial", slots)
         }
-        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "контакт")
+        if (tail.isEmpty()) return c.clarify("Кому позвонить?", "call.dial", slots, "контакт")
         slots["name"] = Slot.Text(tail)
         slots["nameKey"] = Slot.Text(Names.canonical(tail))
         return c.command("call.dial", slots)

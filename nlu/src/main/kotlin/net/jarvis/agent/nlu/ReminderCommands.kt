@@ -15,9 +15,12 @@ internal object ReminderCommands {
         val match = snooze.find(c.text) ?: return null
         val tail = match.groupValues[2].trim()
         val millis = DurationParser.parse(if (tail.isEmpty()) c.text else tail)
-            ?: return c.clarify("На сколько отложить напоминания?", "длительность")
-        val slots = mutableMapOf<String, Slot>("minutes" to Slot.Number(millis / 60_000L))
         val all = match.groupValues[1].isNotBlank() || c.text.contains("напоминания")
+        val known: Map<String, Slot> = if (all) mapOf("all" to Slot.Flag(true)) else emptyMap()
+        if (millis == null || millis <= 0L) {
+            return c.clarify("На сколько отложить напоминания?", "reminder.snooze", known, "длительность")
+        }
+        val slots = mutableMapOf<String, Slot>("minutes" to Slot.Number(millis / 60_000L))
         if (all) slots["all"] = Slot.Flag(true)
         return c.command("reminder.snooze", slots)
     }

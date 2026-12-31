@@ -26,6 +26,17 @@ sealed class ParseResult {
     /** «Исправь: не Елена, а Ольга»: правка ожидающего подтверждения. */
     data class Correction(val from: String, val to: String, val confidence: Double) : ParseResult()
 
-    data class NeedsClarification(val question: String, val missing: List<String>, val confidence: Double) : ParseResult()
+    /**
+     * Уточнение. toolId и slots — шаблон команды, которую владелец начал:
+     * ядро дополняет его следующей короткой фразой, а не разбирает её заново.
+     * Пустой toolId — уточнение без шаблона: следующая фраза идёт как новая команда.
+     */
+    data class NeedsClarification(
+        val question: String,
+        val missing: List<String>,
+        val confidence: Double,
+        val toolId: String? = null,
+        val slots: Map<String, Slot> = emptyMap(),
+    ) : ParseResult()
     data class NotUnderstood(val text: String, val confidence: Double) : ParseResult()
 }

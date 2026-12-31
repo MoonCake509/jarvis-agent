@@ -24,6 +24,15 @@ class Ctx(
     fun clarify(question: String, vararg missing: String): ParseResult.NeedsClarification =
         ParseResult.NeedsClarification(question, missing.toList(), confidence)
 
+    /** Уточнение с шаблоном: инструмент и уже известные слоты, которых не хватает — в missing. */
+    fun clarify(
+        question: String,
+        toolId: String,
+        slots: Map<String, Slot>,
+        vararg missing: String,
+    ): ParseResult.NeedsClarification =
+        ParseResult.NeedsClarification(question, missing.toList(), confidence, toolId, slots)
+
     /**
      * Дата и время из хвоста фразы: «купить хлеб на завтра» → завтра в 9:00
      * и текст «купить хлеб». Слова даты, времени и предлоги перед ними из текста

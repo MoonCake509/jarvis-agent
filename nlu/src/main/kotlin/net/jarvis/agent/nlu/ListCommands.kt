@@ -38,7 +38,7 @@ internal object ListCommands {
         }
         create.find(c.text)?.let { match ->
             val name = ListNames.canonical(match.groupValues[1])
-            if (name.isEmpty()) return c.clarify("Как назвать список?", "название")
+            if (name.isEmpty()) return c.clarify("Как назвать список?", "list.create", emptyMap(), "название")
             return c.command("list.create", mapOf("listName" to Slot.Text(name)))
         }
         return null
