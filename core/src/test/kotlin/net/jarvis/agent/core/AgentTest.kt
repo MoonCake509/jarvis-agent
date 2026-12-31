@@ -301,7 +301,9 @@ class AgentTest {
     fun clarificationQuestionIsReturned() {
         runBlocking {
             val agent = agentWith()
-            val reply = agent.handle(Utterance.Clarify("u1", "поставь будильник", "На какое время поставить будильник?", 0.9))
+            val reply = agent.handle(
+                Utterance.Clarify("u1", "поставь будильник", "На какое время поставить будильник?", listOf("время"), 0.9),
+            )
             assertTrue(reply is AgentReply.AskAgain)
             assertEquals("На какое время поставить будильник?", (reply as AgentReply.AskAgain).message)
         }

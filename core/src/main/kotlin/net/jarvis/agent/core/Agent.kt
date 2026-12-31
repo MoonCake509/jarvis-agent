@@ -8,7 +8,19 @@ sealed class Utterance {
     data class Answer(val utteranceId: String, val phrase: String, val answer: ConfirmationAnswer) : Utterance()
     data class Silence(val utteranceId: String) : Utterance()
     data class NotUnderstood(val utteranceId: String, val phrase: String, val confidence: Double) : Utterance()
-    data class Clarify(val utteranceId: String, val phrase: String, val question: String, val confidence: Double) : Utterance()
+    /**
+     * Уточнение. missing — чего не хватает, intent — шаблон начатой команды:
+     * ядро дополняет его следующей короткой фразой, а не разбирает её заново.
+     * Пустой intent — уточнение без шаблона: следующая фраза идёт как новая команда.
+     */
+    data class Clarify(
+        val utteranceId: String,
+        val phrase: String,
+        val question: String,
+        val missing: List<String> = emptyList(),
+        val confidence: Double = 1.0,
+        val intent: Intent? = null,
+    ) : Utterance()
     data class Meta(val utteranceId: String, val phrase: String, val kind: MetaKind) : Utterance()
 
     /** Правка ожидающего действия: «Исправь: не Елена, а Ольга». */
@@ -56,12 +68,30 @@ class Agent(
     private val ledger: UtteranceLedger = InMemoryUtteranceLedger(),
     private val undo: UndoStack = UndoStack(),
     private val nameNormalizer: NameNormalizer = LowercaseNameNormalizer,
+    private val clarifications: ClarificationResolver? = null,
 ) {
 
     private var pending: PendingConfirmation? = null
+    private var waiting: PendingClarification? = null
     private var silenceNext = false
 
     fun pendingConfirmation(): PendingConfirmation? = pending
+
+    fun pendingClarification(): PendingClarification? = waiting
+
+    /**
+     * Окно уточнения закрылось по таймеру того, кто его держит (контроллер).
+     * Возвращает null, если уточнения уже нет или оно относится к другой фразе:
+     * ответ владельца пришёл раньше.
+     */
+    suspend fun expireClarification(utteranceId: String): AgentReply? {
+        val state = waiting ?: return null
+        if (state.utteranceId != utteranceId) return null
+        waiting = null
+        val message = "Уточнение не получил. Ничего не делаю."
+        writeRawJournal(state.utteranceId, state.intent.phrase, "-", 1.0, 0, "уточнение: таймаут", message, true)
+        return AgentReply.Cancelled(message)
+    }
 
     /**
      * Окно подтверждения закрылось по таймеру того, кто его держит
@@ -84,14 +114,128 @@ class Agent(
             if (utterance is Utterance.Silence || utterance is Utterance.Answer) return timeoutReply
         }
         val record = consumeSilence()
+        val state = waiting
+        if (state != null && state.isExpired(now)) {
+            waiting = null
+            val message = "Уточнение не получил. Ничего не делаю."
+            writeRawJournal(state.utteranceId, state.intent.phrase, "-", 1.0, 0, "уточнение: таймаут", message, record)
+            if (utterance is Utterance.Silence || utterance is Utterance.Answer || utterance is Utterance.NotUnderstood) {
+                return AgentReply.Cancelled(message)
+            }
+        }
         return when (utterance) {
             is Utterance.Silence -> handleSilence()
-            is Utterance.Answer -> handleAnswer(utterance, device, record)
-            is Utterance.NotUnderstood -> handleNotUnderstood(utterance, record)
+            is Utterance.Answer -> {
+                waiting = null
+                handleAnswer(utterance, device, record)
+            }
+            is Utterance.NotUnderstood -> {
+                val waitingNow = waiting
+                if (waitingNow != null && pending == null) {
+                    resolveClarification(waitingNow, utterance.phrase, utterance.confidence, device, record) {
+                        handleNotUnderstood(utterance, record)
+                    }
+                } else {
+                    handleNotUnderstood(utterance, record)
+                }
+            }
             is Utterance.Clarify -> handleClarify(utterance, record)
-            is Utterance.Meta -> handleMeta(utterance, record)
-            is Utterance.Command -> handleCommand(utterance.intent, device, record)
-            is Utterance.Correction -> handleCorrection(utterance, device, record)
+            is Utterance.Meta -> {
+                waiting = null
+                handleMeta(utterance, record)
+            }
+            is Utterance.Command -> {
+                val waitingNow = waiting
+                if (waitingNow != null && pending == null) {
+                    resolveClarification(waitingNow, utterance.intent.phrase, utterance.intent.confidence, device, record) {
+                        handleCommand(utterance.intent, device, record)
+                    }
+                } else {
+                    handleCommand(utterance.intent, device, record)
+                }
+            }
+            is Utterance.Correction -> {
+                waiting = null
+                handleCorrection(utterance, device, record)
+            }
+        }
+    }
+
+    /**
+     * Короткая фраза пришла, пока ждём уточнение: дополняем шаблон и идём
+     * обычным путём команды — реестр, гейт, подтверждение, исполнение.
+     */
+    private suspend fun resolveClarification(
+        state: PendingClarification,
+        phrase: String,
+        confidence: Double,
+        device: DeviceState,
+        record: Boolean,
+        fallback: suspend () -> AgentReply,
+    ): AgentReply {
+        val resolver = clarifications
+        if (resolver == null) {
+            waiting = null
+            return fallback()
+        }
+        return when (val outcome = resolver.resolve(state, phrase, clock.nowMillis())) {
+            is ClarificationOutcome.NewCommand -> {
+                waiting = null
+                fallback()
+            }
+            is ClarificationOutcome.Rejected -> {
+                writeRawJournal(
+                    state.utteranceId,
+                    phrase,
+                    "-",
+                    confidence,
+                    -1,
+                    "уточнение: фраза не подошла",
+                    outcome.question,
+                    record,
+                )
+                AgentReply.AskAgain(outcome.question, AskReason.AMBIGUOUS)
+            }
+            is ClarificationOutcome.Filled -> {
+                val filled = state.intent.copy(
+                    args = outcome.args,
+                    confidence = minOf(state.intent.confidence, confidence),
+                    phrase = state.intent.phrase + " (уточнение: " + phrase + ")",
+                )
+                if (outcome.remaining.isNotEmpty()) {
+                    waiting = PendingClarification(
+                        intent = filled,
+                        missing = outcome.remaining,
+                        utteranceId = state.utteranceId,
+                        question = outcome.question,
+                        startedAtMillis = clock.nowMillis(),
+                    )
+                    writeRawJournal(
+                        state.utteranceId,
+                        phrase,
+                        filled.render(),
+                        filled.confidence,
+                        -1,
+                        "уточнение: ещё не хватает",
+                        outcome.question,
+                        record,
+                    )
+                    AgentReply.AskAgain(outcome.question, AskReason.AMBIGUOUS)
+                } else {
+                    waiting = null
+                    writeRawJournal(
+                        state.utteranceId,
+                        phrase,
+                        filled.render(),
+                        filled.confidence,
+                        -1,
+                        "уточнение: дополнено",
+                        filled.phrase,
+                        record,
+                    )
+                    runSteps(listOf(filled) + filled.then, device, record)
+                }
+            }
         }
     }
 
@@ -145,6 +289,19 @@ class Agent(
 
     private suspend fun handleClarify(u: Utterance.Clarify, record: Boolean): AgentReply {
         writeRawJournal(u.utteranceId, u.phrase, "-", u.confidence, -1, "переспрос: уточнение", u.question, record)
+        val template = u.intent
+        // Пока ждём подтверждение, уточнение не начинается: состояния независимы.
+        waiting = if (template != null && u.missing.isNotEmpty() && pending == null && clarifications != null) {
+            PendingClarification(
+                intent = template,
+                missing = u.missing,
+                utteranceId = u.utteranceId,
+                question = u.question,
+                startedAtMillis = clock.nowMillis(),
+            )
+        } else {
+            null
+        }
         return AgentReply.AskAgain(u.question, AskReason.AMBIGUOUS)
     }
 
