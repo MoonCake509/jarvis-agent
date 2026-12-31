@@ -68,6 +68,8 @@ android {
 
     buildFeatures {
         compose = true
+        // Отладочный вход фразой читает BuildConfig.DEBUG (ADR-079).
+        buildConfig = true
     }
 
     testOptions {

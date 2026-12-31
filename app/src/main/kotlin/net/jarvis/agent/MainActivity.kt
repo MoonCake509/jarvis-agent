@@ -21,6 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import net.jarvis.agent.assistant.AssistantController
+import net.jarvis.agent.core.JarvisLog
+import net.jarvis.agent.debug.DebugActions
+import net.jarvis.agent.debug.DebugEntry
+import net.jarvis.agent.debug.DebugExtras
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.tools.a11y.android.ProjectionHub
 import net.jarvis.agent.tools.server.ScreenOpener
@@ -133,6 +137,41 @@ class MainActivity : ComponentActivity() {
                 onPickExportFolder = { folderPicker.launch(null) },
                 onPickStatement = { statementPicker.launch(STATEMENT_MIME_TYPES) },
             )
+        }
+        handleDebugIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDebugIntent(intent)
+    }
+
+    /**
+     * Отладочный вход фразой (ADR-079): работает только в debug-сборке.
+     * Фраза, ответ «да/нет» и отмена приходят extras intent — так приёмка
+     * обходится без микрофона.
+     */
+    private fun handleDebugIntent(intent: Intent?) {
+        if (intent == null) return
+        val extras = DebugExtras(
+            phrase = intent.getStringExtra(DebugEntry.EXTRA_PHRASE),
+            answer = intent.getStringExtra(DebugEntry.EXTRA_ANSWER),
+            cancel = intent.getStringExtra(DebugEntry.EXTRA_CANCEL)
+                ?: if (intent.getBooleanExtra(DebugEntry.EXTRA_CANCEL, false)) "voice" else null,
+        )
+        val done = DebugEntry.handle(BuildConfig.DEBUG, extras, debugActions)
+        if (done > 0) JarvisLog.i("debug", "отладочный вход: команд " + done)
+    }
+
+    private val debugActions: DebugActions by lazy {
+        val controller = (application as JarvisApp).container.controller
+        object : DebugActions {
+            override fun submit(phrase: String) = controller.submit(phrase)
+            override fun answerYes() = controller.answerYes()
+            override fun answerNo() = controller.answerNo()
+            override fun stopVoice() = controller.stopVoice()
+            override fun undo() = controller.undo()
         }
     }
 
