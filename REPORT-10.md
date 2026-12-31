@@ -114,4 +114,19 @@
 
 Репозиторий `MoonCake509/jarvis-agent` публичный. До пуша `main` был на `bd4feb6`, теги `v1.0.0`, `v1.0.1`, `v1.0.2`. Пуш — `git push <адрес репозитория> master:main --tags` с сервера сборки; токен передан в заголовке авторизации и в коммит не попадает.
 
-Вывод `git ls-remote` будет добавлен сюда отдельным коммитом после пуша (как в блоке 9).
+Вывод `git ls-remote` сразу после пуша коммита с этим отчётом и тега `v1.0.3`:
+
+```
+e85eff3ece99a4c2ac1315c2421af8dbecaa77f5	HEAD
+e85eff3ece99a4c2ac1315c2421af8dbecaa77f5	refs/heads/main
+c351d3d4636a95a12fbbd6d381a41133ddf09ffc	refs/tags/v1.0.0
+10a792eed13d8bda55d76f2477f883567917dd1c	refs/tags/v1.0.0^{}
+43e33c17bd526860b9e0cdda90d4237f9a3e20bb	refs/tags/v1.0.1
+c55f5b0d2239acbf12730315e632bc6014417cf5	refs/tags/v1.0.1^{}
+461a1b28b47a94ac69fbcb3a23ecf30a4bba89de	refs/tags/v1.0.2
+82b0978a65d78fac046e08c552bfaa5c8f730111	refs/tags/v1.0.2^{}
+fe75b9b6209819f0e8c223dcf03020f325429789	refs/tags/v1.0.3
+e85eff3ece99a4c2ac1315c2421af8dbecaa77f5	refs/tags/v1.0.3^{}
+```
+
+`main` и тег `v1.0.3` указывают на коммит с этим отчётом (`e85eff3`). Этот вывод добавлен в отчёт отдельным коммитом уже после пуша, поэтому `main` на GitHub на один коммит впереди тега; тег `v1.0.3` остался на коммите с отчётом.
