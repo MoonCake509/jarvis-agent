@@ -115,15 +115,33 @@
 | `23a17b1` | Пересобрать релиз 1.0.7 после правки таймаута |
 | `56234d0` | Добавить скриншоты виджета к релизу 1.0.7 |
 | `f1d19d8` | Добавить заметки к релизу 1.0.7 |
-| `@@REPORT_COMMIT@@` | Добавить отчёт блока 15 |
-| `@@LS_FIX_COMMIT@@` | Зафиксировать вывод git ls-remote в отчёте блока 15 |
+| `5c35f0a` | Добавить отчёт блока 15 |
 
-Тег `v1.0.7` — аннотированный, на коммите с этим отчётом (`@@REPORT_COMMIT@@`). Пуш — `git push master:main --tags` с сервера сборки; токен из `C:\Users\user\.openclaw\secrets\github_token.key` передан в заголовке авторизации (`http.extraHeader`) и в коммит не попадает.
+Тег `v1.0.7` — аннотированный, на коммите с этим отчётом (`5c35f0a`). Пуш — `git push master:main --tags` (ветка `master` в `main` и тег `v1.0.7`). Токен GitHub на сервере сборки оказался недействительным (GitHub ответил 401 Bad credentials), поэтому с сервера пуш не выполнялся: на сервере собран `git bundle` новых объектов (коммит `5c35f0a` и тег `v1.0.7` поверх `1c91496`), bundle перенесён на машину владельца, оттуда через Git Credential Manager (учётная запись `MoonCake509`, право push) объекты отправлены в `MoonCake509/jarvis-agent`. Секрет не покидал машину владельца и в репозиторий не попал.
 
-Репозиторий `MoonCake509/jarvis-agent` публичный. До пуша `main` был на `1c9149689ee6fcdf9df46c79f1121cc43e9dd83a`, теги `v1.0.0`–`v1.0.6`. Пуш: `main 1c91496..@@REPORT_COMMIT@@`, новый тег `v1.0.7` (на `@@REPORT_COMMIT@@`), после него `main` ушёл вперёд на коммит `@@LS_FIX_COMMIT@@` с фактическим выводом `git ls-remote` в отчёте.
+Репозиторий `MoonCake509/jarvis-agent` публичный. До пуша `main` был на `1c9149689ee6fcdf9df46c79f1121cc43e9dd83a`, теги `v1.0.0`–`v1.0.6`. Пуш: `main 1c91496..5c35f0a`, новый тег `v1.0.7` (на `5c35f0a`).
 
 Вывод `git ls-remote` сразу после пуша коммита с отчётом и тега `v1.0.7`:
 
 ```
-@@LSREMOTE@@
+5c35f0af9912423b5e347ea75c179cfb9d0c459c	HEAD
+5c35f0af9912423b5e347ea75c179cfb9d0c459c	refs/heads/main
+c351d3d4636a95a12fbbd6d381a41133ddf09ffc	refs/tags/v1.0.0
+10a792eed13d8bda55d76f2477f883567917dd1c	refs/tags/v1.0.0^{}
+43e33c17bd526860b9e0cdda90d4237f9a3e20bb	refs/tags/v1.0.1
+c55f5b0d2239acbf12730315e632bc6014417cf5	refs/tags/v1.0.1^{}
+461a1b28b47a94ac69fbcb3a23ecf30a4bba89de	refs/tags/v1.0.2
+82b0978a65d78fac046e08c552bfaa5c8f730111	refs/tags/v1.0.2^{}
+fe75b9b6209819f0e8c223dcf03020f325429789	refs/tags/v1.0.3
+e85eff3ece99a4c2ac1315c2421af8dbecaa77f5	refs/tags/v1.0.3^{}
+96b49204fc6d6f08b82a319f39193be11605e201	refs/tags/v1.0.4
+bb810c2e198b7b80aaae1b75c295045dc648cc55	refs/tags/v1.0.4^{}
+6672d414e742db2a4fc9b78d73112d539817d7e6	refs/tags/v1.0.5
+21e8a93a4d53708f37dbc2397edc7ed139407258	refs/tags/v1.0.5^{}
+def393eb672fc60970413c695b2479c9fb9280d9	refs/tags/v1.0.6
+e455599ff8664889f6b73ba5fdfb919b21d2d93d	refs/tags/v1.0.6^{}
+f526d30770f35f166ea0b9ab3e022bf4114cfd17	refs/tags/v1.0.7
+5c35f0af9912423b5e347ea75c179cfb9d0c459c	refs/tags/v1.0.7^{}
 ```
+
+Вывод снят с машины владельца сразу после пуша `5c35f0a` и тега `v1.0.7`. Отдельным коммитом после `5c35f0a` в отчёт внесены фактические хэши и этот вывод; на GitHub `main` идёт впереди тега `v1.0.7`, тег остаётся на коммите с отчётом (`5c35f0a`).
