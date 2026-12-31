@@ -1,6 +1,7 @@
 package net.jarvis.agent.di
 
 import net.jarvis.agent.core.Agent
+import net.jarvis.agent.core.ClarificationResolver
 import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.Gate
 import net.jarvis.agent.core.GateConfig
@@ -335,7 +336,8 @@ fun buildAgent(
     journal: Journal,
     clock: Clock = SystemClock,
     gateConfig: GateConfig = GateConfig(),
-): Agent = Agent(registry, journal, clock, Gate(registry, gateConfig))
+    clarifications: ClarificationResolver? = null,
+): Agent = Agent(registry, journal, clock, Gate(registry, gateConfig), clarifications = clarifications)
 
 /**
  * Отмена из голоса: останавливает микрофон и синтез.

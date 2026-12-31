@@ -49,7 +49,17 @@ class IntentFactory {
             utteranceId = utteranceId,
             phrase = phrase,
             question = parsed.question,
+            missing = parsed.missing,
             confidence = parsed.confidence,
+            intent = parsed.toolId?.let { toolId ->
+                Intent(
+                    toolId = toolId,
+                    args = Args(parsed.slots.mapValues { entry -> entry.value.toArgValue() }),
+                    confidence = parsed.confidence,
+                    utteranceId = utteranceId,
+                    phrase = phrase,
+                )
+            },
         )
         is ParseResult.NotUnderstood -> Utterance.NotUnderstood(
             utteranceId = utteranceId,
