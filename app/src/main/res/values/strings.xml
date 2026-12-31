@@ -2,4 +2,9 @@
 <resources>
     <string name="app_name">Джарвис</string>
     <string name="notification_listener_label">Джарвис: уведомления</string>
+    <string name="widget_label">Джарвис — микрофон</string>
+    <string name="widget_description">Голосовая команда агенту без запуска приложения</string>
+    <string name="widget_mic_content_description">Джарвис: голосовая команда</string>
+    <string name="widget_mic_unavailable">Микрофон недоступен. Открой «Джарвис» и разреши доступ к микрофону.</string>
+    <string name="widget_stt_unavailable">Распознавание речи недоступно на этом телефоне. Открой «Джарвис» и проверь настройки.</string>
 </resources>
