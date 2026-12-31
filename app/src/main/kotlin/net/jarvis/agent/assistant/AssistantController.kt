@@ -81,6 +81,7 @@ class AssistantController(
 
     private var counter = 0L
     private var confirmationJob: Job? = null
+    private var clarificationJob: Job? = null
     private var lastSpoken: String? = null
 
     private val session = ListeningSession(
@@ -137,7 +138,9 @@ class AssistantController(
             val parsed = nlu.parse(phrase, confidence)
             val device = deviceState()
             val router = fallback
-            if (parsed is ParseResult.NotUnderstood && router != null && !device.offline) {
+            // Пока ждём уточнение, короткая фраза — ответ на него, а не вопрос модели.
+            val waiting = agent.pendingClarification() != null
+            if (parsed is ParseResult.NotUnderstood && router != null && !device.offline && !waiting) {
                 applyModel(phrase, utteranceId, router, device)
                 return@launch
             }
@@ -243,7 +246,10 @@ class AssistantController(
                 scheduleConfirmation(utteranceId, reply.deadlineMillis)
             }
             is AgentReply.Done -> show(reply.message, reply.undoAvailable)
-            is AgentReply.AskAgain -> show(reply.message)
+            is AgentReply.AskAgain -> {
+                show(reply.message)
+                agent.pendingClarification()?.let { scheduleClarification(it.utteranceId, it.deadlineMillis) }
+            }
             is AgentReply.Refused -> show(reply.message)
             is AgentReply.Cancelled -> show(reply.message)
             is AgentReply.Failed -> show(
@@ -271,12 +277,27 @@ class AssistantController(
         }
     }
 
+    /**
+     * Окно уточнения закрывается само: не дождались ответа — агент забывает
+     * шаблон и говорит «Ничего не делаю».
+     */
+    private fun scheduleClarification(utteranceId: String, deadlineMillis: Long) {
+        clarificationJob?.cancel()
+        clarificationJob = scope.launch {
+            val wait = deadlineMillis - clock.nowMillis()
+            if (wait > 0L) delay(wait)
+            val reply = agent.expireClarification(utteranceId) ?: return@launch
+            applyReply(reply)
+        }
+    }
+
     private fun show(
         message: String,
         undoAvailable: Boolean = false,
         exactAlarmPermissionNeeded: Boolean = false,
     ) {
         confirmationJob?.cancel()
+        clarificationJob?.cancel()
         _state.update {
             it.copy(
                 listening = false,
