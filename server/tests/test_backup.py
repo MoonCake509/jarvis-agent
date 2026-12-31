@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import hmac
 import io
 import json
 import zipfile
@@ -240,3 +243,125 @@ def test_verify_missing_file_on_disk(client, auth):
     path.unlink()
     assert client.get(API + "/backup/verify/1", headers=auth).status_code == 404
     assert client.get(API + "/backup/export/1", headers=auth).status_code == 404
+
+
+def _xor_bytes(data, key):
+    if not data:
+        return b""
+    kb = key.encode("utf-8")
+    ks = bytearray()
+    counter = 0
+    while len(ks) < len(data):
+        ks.extend(hashlib.sha256(kb + counter.to_bytes(8, "big")).digest())
+        counter += 1
+    ks = bytes(ks[: len(data)])
+    return (int.from_bytes(data, "big") ^ int.from_bytes(ks, "big")).to_bytes(len(data), "big")
+
+
+def _legacy_v1_archive(inner_zip, key):
+    payload = _xor_bytes(inner_zip, key)
+    hmac_hex = hmac.new(key.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    manifest = {
+        "version": 1,
+        "created_at": "2026-12-30T10:00:00",
+        "encrypted": True,
+        "cipher": "xor-sha256-keystream",
+        "hmac": hmac_hex,
+        "files": [
+            {"name": "payload.bin", "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+        ],
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("payload.bin", payload)
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    return buf.getvalue()
+
+
+def _tamper_v2_payload(archive, key, tamper):
+    src = zipfile.ZipFile(io.BytesIO(archive))
+    manifest = json.loads(src.read("manifest.json"))
+    payload = tamper(src.read("payload.bin"))
+    nonce = base64.b64decode(manifest["nonce"])
+    manifest["hmac"] = hmac.new(key.encode("utf-8"), nonce + payload, hashlib.sha256).hexdigest()
+    manifest["files"][0]["sha256"] = hashlib.sha256(payload).hexdigest()
+    manifest["files"][0]["size"] = len(payload)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as dst:
+        dst.writestr("payload.bin", payload)
+        dst.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    return buf.getvalue()
+
+
+def test_encrypted_archive_declares_aes_gcm_v2(tmp_path):
+    client, headers, _ = make_client(tmp_path, backup_key="top-secret-key")
+    client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
+    b = client.post(API + "/backup/export", headers=headers).json()
+    archive = client.get(API + f"/backup/export/{b['id']}", headers=headers).content
+    zf = zipfile.ZipFile(io.BytesIO(archive))
+    manifest = json.loads(zf.read("manifest.json"))
+    assert manifest["version"] == 2
+    assert manifest["cipher"] == "aes-256-gcm"
+    assert len(base64.b64decode(manifest["nonce"])) == 12
+    assert len(manifest["hmac"]) == 64
+
+
+def test_encrypted_copies_of_same_content_differ(tmp_path):
+    client, headers, _ = make_client(tmp_path, backup_key="top-secret-key")
+    client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    z1 = zipfile.ZipFile(io.BytesIO(client.get(API + "/backup/export/1", headers=headers).content))
+    z2 = zipfile.ZipFile(io.BytesIO(client.get(API + "/backup/export/2", headers=headers).content))
+    m1 = json.loads(z1.read("manifest.json"))
+    m2 = json.loads(z2.read("manifest.json"))
+    assert m1["nonce"] != m2["nonce"]
+    # Одинаковое содержимое — разные шифртексты (раньше XOR с одной гаммой давал одинаковые)
+    assert z1.read("payload.bin") != z2.read("payload.bin")
+    assert client.get(API + "/backup/verify/1", headers=headers).json()["ok"] is True
+    assert client.get(API + "/backup/verify/2", headers=headers).json()["ok"] is True
+
+
+def test_encrypted_gcm_detects_tampered_tag(tmp_path):
+    key = "top-secret-key"
+    client, headers, _ = make_client(tmp_path, backup_key=key)
+    client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    archive = client.get(API + "/backup/export/1", headers=headers).content
+    # Подменяем последний байт тега GCM и пересчитываем внешние sha256/hmac,
+    # чтобы проверка дошла именно до тега GCM.
+    tampered = _tamper_v2_payload(archive, key, lambda p: p[:-1] + bytes([p[-1] ^ 0xFF]))
+    client.post(API + "/backup/import", content=tampered, headers=headers)
+    r = client.post(API + "/backup/import", content=tampered, headers=headers)
+    assert r.status_code == 422
+    assert "GCM" in r.json()["error"]["message"]
+    assert "целостность" in r.json()["error"]["message"].lower()
+
+
+def test_encrypted_gcm_detects_truncated_payload(tmp_path):
+    key = "top-secret-key"
+    client, headers, _ = make_client(tmp_path, backup_key=key)
+    client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    archive = client.get(API + "/backup/export/1", headers=headers).content
+    truncated = _tamper_v2_payload(archive, key, lambda p: p[:-5])
+    r = client.post(API + "/backup/import", content=truncated, headers=headers)
+    assert r.status_code == 422
+    assert "GCM" in r.json()["error"]["message"]
+
+
+def test_reads_legacy_v1_xor_archive(tmp_path):
+    key = "legacy-key"
+    plain_client, plain_headers, _ = make_client(tmp_path / "plain", backup_key=None)
+    plain_client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=plain_headers)
+    plain_client.post(API + "/backup/export", headers=plain_headers)
+    inner = plain_client.get(API + "/backup/export/1", headers=plain_headers).content
+    legacy = _legacy_v1_archive(inner, key)
+    client, headers, _ = make_client(tmp_path / "enc", backup_key=key)
+    r = client.post(API + "/backup/import", content=legacy, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["verified"] is True
+    txs = client.get(API + "/finance/transactions", headers=headers).json()["items"]
+    assert len(txs) == 1
+    assert txs[0]["category"] == "еда"
+

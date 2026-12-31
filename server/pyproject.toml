@@ -8,6 +8,7 @@ dependencies = [
   "uvicorn>=0.30,<1.0",
   "pydantic>=2.7,<3.0",
   "fpdf2>=2.7.9,<3.0",
+  "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]
