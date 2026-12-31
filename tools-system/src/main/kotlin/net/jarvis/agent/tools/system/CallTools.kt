@@ -1,5 +1,6 @@
 package net.jarvis.agent.tools.system
 
+import kotlinx.coroutines.delay
 import net.jarvis.agent.core.ArgField
 import net.jarvis.agent.core.ArgType
 import net.jarvis.agent.core.Args
@@ -16,6 +17,8 @@ class CallDialTool(
     private val contacts: ContactDirectory,
     private val dialer: Dialer,
     private val callControl: CallControl,
+    private val verifyWindowMillis: Long = 5_000L,
+    private val verifyStepMillis: Long = 200L,
 ) : Tool, Clarifiable {
 
     private var dialed: String? = null
@@ -157,7 +160,16 @@ class CallDialTool(
 
     override suspend fun verify(args: Args): Boolean {
         if (dialed == null) return false
-        return callControl.state() == CallState.OFFHOOK
+        if (callControl.state() == CallState.OFFHOOK) return true
+        // Трубка поднимается не мгновенно: на медленном устройстве между
+        // ACTION_CALL и OFFHOOK проходит несколько секунд.
+        var waited = 0L
+        while (verifyStepMillis > 0 && waited < verifyWindowMillis) {
+            delay(verifyStepMillis)
+            waited += verifyStepMillis
+            if (callControl.state() == CallState.OFFHOOK) return true
+        }
+        return false
     }
 }
 

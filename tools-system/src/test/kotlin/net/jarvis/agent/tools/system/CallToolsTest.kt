@@ -231,12 +231,46 @@ class CallToolsTest {
     fun dialVerifyFailsWhenCallDidNotStart() {
         runBlocking {
             val control = FakeCallControl(state = CallState.IDLE)
-            val tool = dialTool(callControl = control)
+            val tool = CallDialTool(
+                FakeContacts(ContactLookup.Found(listOf(mama))),
+                FakeDialer(),
+                control,
+                verifyWindowMillis = 40L,
+                verifyStepMillis = 10L,
+            )
             val args = nameArgs("маме", "мама")
 
             tool.execute(args, "u1")
 
             assertFalse(tool.verify(args))
+        }
+    }
+
+    @Test
+    fun dialVerifyWaitsUntilCallGoesOffhook() {
+        runBlocking {
+            val control = object : CallControl {
+                var polls = 0
+                override fun state(): CallState {
+                    polls++
+                    return if (polls < 4) CallState.IDLE else CallState.OFFHOOK
+                }
+                override suspend fun answer(): Boolean = false
+                override suspend fun reject(): Boolean = false
+            }
+            val tool = CallDialTool(
+                FakeContacts(ContactLookup.Found(listOf(mama))),
+                FakeDialer(),
+                control,
+                verifyWindowMillis = 1_000L,
+                verifyStepMillis = 20L,
+            )
+            val args = nameArgs("маме", "мама")
+
+            tool.execute(args, "u1")
+
+            assertTrue(tool.verify(args))
+            assertEquals(4, control.polls)
         }
     }
 
