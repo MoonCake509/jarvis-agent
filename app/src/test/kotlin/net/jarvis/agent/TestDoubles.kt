@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.runBlocking
+import net.jarvis.agent.bridge.BridgeClarificationResolver
 import net.jarvis.agent.bridge.IntentFactory
 import net.jarvis.agent.bridge.NluNameNormalizer
 import net.jarvis.agent.core.AgentReply
@@ -725,7 +726,7 @@ class Harness(
         normalizer = NluNameNormalizer(),
     )
 
-    val agent = buildAgent(registry, journal, clock, gateConfig)
+    val agent = buildAgent(registry, journal, clock, gateConfig, BridgeClarificationResolver(nlu))
 
     init {
         insight.bind(
