@@ -39,7 +39,7 @@ import net.jarvis.agent.di.Stage3Ports
 import net.jarvis.agent.di.Stage4Ports
 import net.jarvis.agent.di.Stage5Ports
 import net.jarvis.agent.di.VoiceHub
-import net.jarvis.agent.di.buildAgent
+import net.jarvis.agent.di.buildAppAgent
 import net.jarvis.agent.di.buildRegistry
 import net.jarvis.agent.di.registerStage2
 import net.jarvis.agent.di.registerStage3
@@ -349,7 +349,8 @@ class AppContainer(context: Context) {
     private val syncQueue = WorkManagerPeriodicQueue(appContext, SyncWorker::class.java)
     private val proactiveQueue = WorkManagerPeriodicQueue(appContext, ProactiveWorker::class.java)
 
-    private val agent = buildAgent(registry, journal, SystemClock, gateConfig)
+    private val nlu = Nlu()
+    private val agent = buildAppAgent(registry, journal, nlu, SystemClock, gateConfig)
 
     val settingsController = SettingsController(
         settings,
@@ -365,7 +366,7 @@ class AppContainer(context: Context) {
 
     val controller = AssistantController(
         agent = agent,
-        nlu = Nlu(),
+        nlu = nlu,
         factory = IntentFactory(),
         stt = AndroidSpeechRecognizer(appContext),
         tts = tts,

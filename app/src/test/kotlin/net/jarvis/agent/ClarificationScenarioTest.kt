@@ -138,4 +138,18 @@ class ClarificationScenarioTest {
         assertTrue(second is AgentReply.AskAgain)
         assertNull(harness.agent.pendingClarification())
     }
+
+    @Test
+    fun appAgentWiringRemembersClarification() {
+        val harness = Harness()
+
+        val ask = harness.say("Поставь будильник")
+        assertTrue("ожидалось уточнение, получено: " + ask, ask is AgentReply.AskAgain)
+        assertNotNull(harness.agent.pendingClarification())
+
+        val reply = harness.say("через минуту")
+
+        assertTrue("Harness собирает агента через buildAppAgent, как JarvisApp: " + reply, reply is AgentReply.Done)
+        assertNull(harness.agent.pendingClarification())
+    }
 }

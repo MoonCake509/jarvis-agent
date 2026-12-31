@@ -10,10 +10,12 @@ import net.jarvis.agent.core.LowercaseNameNormalizer
 import net.jarvis.agent.core.NameNormalizer
 import net.jarvis.agent.core.SystemClock
 import net.jarvis.agent.core.ToolRegistry
+import net.jarvis.agent.bridge.BridgeClarificationResolver
 import net.jarvis.agent.bridge.LlmAskTool
 import net.jarvis.agent.core.tools.AgentCancelTool
 import net.jarvis.agent.core.tools.AgentForgetTool
 import net.jarvis.agent.llm.LlmRouter
+import net.jarvis.agent.nlu.Nlu
 import net.jarvis.agent.telegram.TelegramClient
 import net.jarvis.agent.telegram.TelegramDeleteTool
 import net.jarvis.agent.telegram.TelegramForwardTool
@@ -338,6 +340,19 @@ fun buildAgent(
     gateConfig: GateConfig = GateConfig(),
     clarifications: ClarificationResolver? = null,
 ): Agent = Agent(registry, journal, clock, Gate(registry, gateConfig), clarifications = clarifications)
+
+/**
+ * Сборка агента приложения: с резолвером уточнений, чтобы короткий ответ
+ * продолжал начатую команду (ADR-078). Без резолвера «через минуту» после
+ * «Поставь будильник» даёт «Не понял» (найдено приёмкой на эмуляторе, блок 10).
+ */
+fun buildAppAgent(
+    registry: ToolRegistry,
+    journal: Journal,
+    nlu: Nlu,
+    clock: Clock = SystemClock,
+    gateConfig: GateConfig = GateConfig(),
+): Agent = buildAgent(registry, journal, clock, gateConfig, BridgeClarificationResolver(nlu))
 
 /**
  * Отмена из голоса: останавливает микрофон и синтез.
