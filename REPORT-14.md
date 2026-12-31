@@ -102,16 +102,31 @@
 | `d32da6f` | Сократить тост виджета, чтобы текст помещался целиком |
 | `1bc7b2d` | Ужать виджет микрофона до клетки 1x1 |
 | `e977c86` | Собрать релиз 1.0.6 |
-| `__REPORT_COMMIT__` | Добавить отчёт блока 14 |
+| `e455599` | Добавить отчёт блока 14 |
 
 Тег `v1.0.6` — аннотированный, на коммите с этим отчётом. Пуш — `git push master:main --tags` с сервера сборки; токен передан в заголовке авторизации и в коммит не попадает.
 
-Репозиторий `MoonCake509/jarvis-agent` публичный. До пуша `main` был на `bdfa445`, теги `v1.0.0`–`v1.0.5`. Пуш: `main bdfa445..__REPORT_COMMIT__`, новый тег `v1.0.6`.
+Репозиторий `MoonCake509/jarvis-agent` публичный. До пуша `main` был на `bdfa445`, теги `v1.0.0`–`v1.0.5`. Пуш: `main bdfa445..e455599`, новый тег `v1.0.6`.
 
 Вывод `git ls-remote` сразу после пуша коммита с этим отчётом и тега `v1.0.6`:
 
 ```
-__LSREMOTE__
+e455599ff8664889f6b73ba5fdfb919b21d2d93d	HEAD
+e455599ff8664889f6b73ba5fdfb919b21d2d93d	refs/heads/main
+c351d3d4636a95a12fbbd6d381a41133ddf09ffc	refs/tags/v1.0.0
+10a792eed13d8bda55d76f2477f883567917dd1c	refs/tags/v1.0.0^{}
+43e33c17bd526860b9e0cdda90d4237f9a3e20bb	refs/tags/v1.0.1
+c55f5b0d2239acbf12730315e632bc6014417cf5	refs/tags/v1.0.1^{}
+461a1b28b47a94ac69fbcb3a23ecf30a4bba89de	refs/tags/v1.0.2
+82b0978a65d78fac046e08c552bfaa5c8f730111	refs/tags/v1.0.2^{}
+fe75b9b6209819f0e8c223dcf03020f325429789	refs/tags/v1.0.3
+e85eff3ece99a4c2ac1315c2421af8dbecaa77f5	refs/tags/v1.0.3^{}
+96b49204fc6d6f08b82a319f39193be11605e201	refs/tags/v1.0.4
+bb810c2e198b7b80aaae1b75c295045dc648cc55	refs/tags/v1.0.4^{}
+6672d414e742db2a4fc9b78d73112d539817d7e6	refs/tags/v1.0.5
+21e8a93a4d53708f37dbc2397edc7ed139407258	refs/tags/v1.0.5^{}
+def393eb672fc60970413c695b2479c9fb9280d9	refs/tags/v1.0.6
+e455599ff8664889f6b73ba5fdfb919b21d2d93d	refs/tags/v1.0.6^{}
 ```
 
 После пуша в отчёт отдельным коммитом добавятся фактические хэши и вывод `git ls-remote`; `main` на GitHub будет впереди тега `v1.0.6`, тег останется на коммите с этим отчётом.
