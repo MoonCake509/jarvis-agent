@@ -116,6 +116,7 @@ class AgentStopListeningTool(private val voice: VoiceControl) : Tool {
         inverse = null,
         title = "перестать слушать",
         category = ToolCategory.AGENT,
+        exemptFromStrict = true,
     )
 
     override fun describe(args: Args): String = "перестать слушать"

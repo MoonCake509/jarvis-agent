@@ -20,6 +20,11 @@ data class ToolSpec(
     val title: String = id,
     val category: String = ToolCategory.OTHER,
     val announced: Boolean = true,
+    /**
+     * Отмена и стоп всегда безопасны: в строгом режиме их уровень 1 не
+     * поднимается до подтверждения, иначе «отмена» сама просит подтверждения.
+     */
+    val exemptFromStrict: Boolean = false,
 )
 
 /** Что нужно выполнить, чтобы отменить действие. */
@@ -31,6 +36,10 @@ data class ToolResult(
     val inverse: InverseAction? = null,
     val data: Map<String, String> = emptyMap(),
     val failure: String? = null,
+    /** Вопрос-выбор по ходу выполнения: без него действие не продолжить. */
+    val clarification: Clarification? = null,
+    /** Действие уже было сделано раньше: повторное выполнение ничего не меняло. */
+    val alreadyDone: Boolean = false,
 )
 
 interface Tool {

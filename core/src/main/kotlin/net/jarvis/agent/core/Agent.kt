@@ -56,6 +56,14 @@ sealed class AgentReply {
     data class Nothing(val message: String) : AgentReply()
 }
 
+/** Снятое ожидание подтверждения и/или уточнения (кнопка микрофона, стоп голоса). */
+data class DroppedWaiting(
+    val confirmation: PendingConfirmation? = null,
+    val clarification: PendingClarification? = null,
+) {
+    val isEmpty: Boolean get() = confirmation == null && clarification == null
+}
+
 /**
  * Путь фразы: гейт → подтверждение → исполнитель → проверка → журнал → ответ.
  * Ядро не знает ни про Android, ни про распознавание речи.
@@ -78,6 +86,57 @@ class Agent(
     fun pendingConfirmation(): PendingConfirmation? = pending
 
     fun pendingClarification(): PendingClarification? = waiting
+
+    /**
+     * Синтез договорил вопрос подтверждения: окно отсчитывается с этого
+     * момента, а не с показа на экране. Возвращает новый дедлайн или null,
+     * если подтверждения уже нет (ответили, отменили или оно истекло).
+     */
+    fun confirmationPromptFinished(utteranceId: String): Long? {
+        val current = pending ?: return null
+        if (current.intent.utteranceId != utteranceId) return null
+        val updated = PendingConfirmation(
+            intent = current.intent,
+            request = current.request,
+            startedAtMillis = clock.nowMillis(),
+            remaining = current.remaining,
+            record = current.record,
+        )
+        pending = updated
+        return updated.deadlineMillis
+    }
+
+    /**
+     * Снять ожидание подтверждения и уточнения, ничего не выполняя.
+     * Нужно кнопке микрофона и остановке голоса: окно не должно «висеть»
+     * и сработать позже от чужой фразы или таймера.
+     */
+    fun dropWaiting(): DroppedWaiting {
+        val dropped = DroppedWaiting(pending, waiting)
+        pending = null
+        waiting = null
+        return dropped
+    }
+
+    /** Записать снятое ожидание в журнал (после dropWaiting). */
+    suspend fun journalDropped(dropped: DroppedWaiting, reason: String) {
+        dropped.confirmation?.let { p ->
+            writeJournal(p.intent, p.request.level, "отменено: " + reason, "Ожидание снято.", p.record)
+        }
+        dropped.clarification?.let { c ->
+            writeRawJournal(c.utteranceId, c.intent.phrase, "-", 1.0, 0, "уточнение: " + reason, "Ожидание снято.", true)
+        }
+    }
+
+    /**
+     * Ответ модели (LLM) тоже подчиняется флагу «не записывай это»: флаг
+     * тратится на эту фразу, как и в обычном пути команды.
+     */
+    suspend fun recordModelReply(utteranceId: String, phrase: String, parse: String, message: String) {
+        val record = consumeSilence()
+        if (!record) return
+        writeRawJournal(utteranceId, phrase, parse, 1.0, 0, "ответ модели", message, true)
+    }
 
     /**
      * Окно уточнения закрылось по таймеру того, кто его держит (контроллер).
@@ -109,9 +168,25 @@ class Agent(
         val now = clock.nowMillis()
         val current = pending
         if (current != null && current.isExpired(now)) {
+            // Тишина до конца окна — это и есть сработавший таймер (Silence
+            // приходит только от него). Любая другая фраза после просрочки
+            // снимает подтверждение без выполнения: висящее действие не должно
+            // сработать позже от чужой команды или ответа.
+            if (utterance is Utterance.Silence) {
+                pending = null
+                return resolveTimeout(current, device)
+            }
             pending = null
-            val timeoutReply = resolveTimeout(current, device)
-            if (utterance is Utterance.Silence || utterance is Utterance.Answer) return timeoutReply
+            writeJournal(
+                current.intent,
+                current.request.level,
+                "отменено: время вышло",
+                "Подтверждение снято без выполнения.",
+                current.record,
+            )
+            if (utterance is Utterance.Answer) {
+                return AgentReply.Cancelled("Подтверждение не получено, ничего не сделал.")
+            }
         }
         val record = consumeSilence()
         val state = waiting
@@ -282,6 +357,13 @@ class Agent(
     }
 
     private suspend fun handleNotUnderstood(u: Utterance.NotUnderstood, record: Boolean): AgentReply {
+        val p = pending
+        if (p != null) {
+            // Непонятная фраза отменяет ожидающее действие, а не оставляет
+            // «висящее» подтверждение для следующей команды.
+            pending = null
+            writeJournal(p.intent, p.request.level, "отменено: непонятная фраза", "Подтверждение снято: фраза не распознана.", p.record)
+        }
         val message = "Не понял. Повтори, пожалуйста."
         writeRawJournal(u.utteranceId, u.phrase, "-", u.confidence, -1, "не распознано", message, record)
         return AgentReply.AskAgain(message, AskReason.NOT_UNDERSTOOD)
@@ -522,6 +604,25 @@ class Agent(
             )
         }
         if (!result.ok) {
+            val ask = result.clarification
+            if (ask != null && pending == null && clarifications != null &&
+                (ask.optionIds.isNotEmpty() || ask.allowAll)
+            ) {
+                // Инструмент не может продолжить без выбора владельца: запоминаем
+                // ожидание, как уточнение-выбор из гейта, и переспрашиваем.
+                waiting = PendingClarification(
+                    intent = intent,
+                    missing = listOf("выбор"),
+                    utteranceId = intent.utteranceId,
+                    question = ask.question,
+                    startedAtMillis = clock.nowMillis(),
+                    options = ask.options,
+                    optionIds = ask.optionIds,
+                    allowAll = ask.allowAll,
+                )
+                writeJournal(intent, level, "уточнение: выбор", ask.question, record)
+                return AgentReply.AskAgain(ask.question, AskReason.AMBIGUOUS)
+            }
             JarvisLog.w("agent", "ошибка выполнения " + intent.toolId + ": " + result.message)
             writeJournal(intent, level, "ошибка выполнения", result.message, record)
             return AgentReply.Failed(result.message, result.failure)
@@ -539,6 +640,12 @@ class Agent(
             val message = "Сделал, но проверить результат не удалось. Дальше не продолжаю."
             writeJournal(intent, level, "проверка не прошла", message, record)
             return AgentReply.Failed(message)
+        }
+
+        if (result.alreadyDone) {
+            val message = "Уже сделал: " + result.message
+            writeJournal(intent, level, "повтор: действие не повторялось", message, record)
+            return AgentReply.Repeated(message)
         }
 
         if (result.inverse != null) {

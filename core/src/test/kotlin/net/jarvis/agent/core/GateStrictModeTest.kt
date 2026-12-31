@@ -1,6 +1,7 @@
 package net.jarvis.agent.core
 
 import kotlinx.coroutines.runBlocking
+import net.jarvis.agent.core.tools.AgentCancelTool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,5 +83,17 @@ class GateStrictModeTest {
         assertTrue(decision is GateDecision.Confirm)
         assertEquals(3, (decision as GateDecision.Confirm).request.level)
         assertEquals(ConfirmMode.YES, decision.request.mode)
+    }
+
+    @Test
+    fun cancelDoesNotAskConfirmationInStrictMode() = runBlocking {
+        val registry = ToolRegistry()
+        registry.register(AgentCancelTool(FakeCancelHandler()))
+        val gate = Gate(registry, GateConfig(strict = true))
+
+        val decision = gate.decide(Intent("agent.cancel", Args.EMPTY, 0.9, "u1"), DeviceState())
+
+        assertTrue(decision is GateDecision.Act)
+        assertEquals(1, (decision as GateDecision.Act).level)
     }
 }

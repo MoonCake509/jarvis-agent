@@ -25,6 +25,7 @@ class AgentCancelTool(private val handler: CancelHandler) : Tool {
         inverse = null,
         title = "отмена",
         category = ToolCategory.AGENT,
+        exemptFromStrict = true,
     )
 
     override fun describe(args: Args): String = "отмена"

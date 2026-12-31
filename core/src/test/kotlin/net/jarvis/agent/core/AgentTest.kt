@@ -254,6 +254,24 @@ class AgentTest {
     }
 
     @Test
+    fun silenceJournalSkipsModelAnswer() {
+        runBlocking {
+            val journal = InMemoryJournal()
+            val agent = agentWith(journal = journal)
+
+            agent.handle(Utterance.Meta("u1", "не записывай это", MetaKind.SILENCE_JOURNAL))
+            assertEquals(1, journal.size())
+
+            agent.recordModelReply("u2", "свари мне борщ", "llm: ответ", "Борщ варится около часа.")
+            assertEquals(1, journal.size())
+
+            agent.recordModelReply("u3", "свари мне суп", "llm: ответ", "Суп варится быстрее.")
+            assertEquals(2, journal.size())
+            assertEquals("ответ модели", journal.recent(1)[0].decision)
+        }
+    }
+
+    @Test
     fun newCommandCancelsPendingConfirmation() {
         runBlocking {
             val note = FakeTool(ToolSpec("note.delete", ArgsSchema.EMPTY, { _, _ -> 3 }))

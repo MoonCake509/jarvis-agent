@@ -86,7 +86,7 @@ class AssistantController(
 
     private val session = ListeningSession(
         onPhrase = { text, confidence -> submit(text, confidence) },
-        onProblem = { message -> show(message) },
+        onProblem = { message -> onListeningProblem(message) },
     )
 
     init {
@@ -99,9 +99,30 @@ class AssistantController(
         scope.launch { refresh() }
     }
 
-    /** Удержание кнопки голоса: начинаем слушать. */
+    /**
+     * Удержание кнопки голоса: начинаем слушать. Нажатие останавливает
+     * отсчёт подтверждения: на уровне 2 действие отменяется, на уровне 3
+     * окно ждёт ответа голосом, пока идёт прослушивание.
+     */
     fun startListening() {
         tts.stop()
+        confirmationJob?.cancel()
+        clarificationJob?.cancel()
+        val pending = agent.pendingConfirmation()
+        if (pending != null && pending.request.mode == ConfirmMode.COUNTDOWN) {
+            val dropped = agent.dropWaiting()
+            _state.update {
+                it.copy(
+                    result = CANCELLED_MESSAGE,
+                    undoAvailable = false,
+                    confirmation = null,
+                )
+            }
+            scope.launch {
+                agent.journalDropped(dropped, "нажата кнопка микрофона")
+                refresh()
+            }
+        }
         session.reset()
         _state.update { it.copy(listening = true, partial = "") }
         stt.start()
@@ -113,14 +134,44 @@ class AssistantController(
         _state.update { it.copy(listening = false) }
     }
 
+    /**
+     * Остановить голос (кнопка, «отмена», отладочный вход): микрофон и синтез
+     * выключаются, ожидающее подтверждение и уточнение снимаются и не
+     * сработают позже от таймера или чужой фразы.
+     */
     fun stopVoice() {
         tts.stop()
         stt.cancel()
         session.reset()
-        _state.update { it.copy(listening = false, partial = "") }
+        confirmationJob?.cancel()
+        clarificationJob?.cancel()
+        val dropped = agent.dropWaiting()
+        _state.update { it.copy(listening = false, partial = "", confirmation = null) }
+        if (!dropped.isEmpty) {
+            scope.launch {
+                agent.journalDropped(dropped, "остановлен голос")
+                refresh()
+            }
+        }
     }
 
-    fun isIdle(): Boolean = !stt.listening && agent.pendingConfirmation() == null
+    fun isIdle(): Boolean =
+        !stt.listening && agent.pendingConfirmation() == null && agent.pendingClarification() == null
+
+    /**
+     * Ошибка распознавания или молчание отменяют ожидающее действие:
+     * «висящего» подтверждения не остаётся.
+     */
+    private fun onListeningProblem(message: String) {
+        val dropped = agent.dropWaiting()
+        show(message)
+        if (!dropped.isEmpty) {
+            scope.launch {
+                agent.journalDropped(dropped, "ошибка распознавания")
+                refresh()
+            }
+        }
+    }
 
     /** Слушает ли агент прямо сейчас: нужно команде «перестань слушать». */
     fun isListening(): Boolean = stt.listening
@@ -166,33 +217,24 @@ class AssistantController(
                 applyReply(agent.handle(Utterance.Command(intent), device))
             }
             is RouterOutcome.Answer -> {
-                recordModel(phrase, utteranceId, "llm: ответ", outcome.text)
+                // Флаг «не записывай это» действует и на ответы модели.
+                agent.recordModelReply(utteranceId, phrase, "llm: ответ", outcome.text)
                 show(spoken(outcome.text))
             }
             is RouterOutcome.Refused -> {
                 if (outcome.reason == RouterRefusal.NOT_CONFIGURED) {
                     applyReply(agent.handle(Utterance.NotUnderstood(utteranceId, phrase, 1.0), device))
                 } else {
-                    recordModel(phrase, utteranceId, "llm: отказ " + outcome.reason.name, outcome.message)
+                    agent.recordModelReply(
+                        utteranceId,
+                        phrase,
+                        "llm: отказ " + outcome.reason.name,
+                        outcome.message,
+                    )
                     show(outcome.message)
                 }
             }
         }
-    }
-
-    private suspend fun recordModel(phrase: String, utteranceId: String, parse: String, message: String) {
-        journal.record(
-            JournalEntry(
-                timestampMillis = clock.nowMillis(),
-                utteranceId = utteranceId,
-                phrase = phrase,
-                parse = parse,
-                confidence = 1.0,
-                level = 0,
-                decision = "ответ модели",
-                result = message,
-            ),
-        )
     }
 
     private fun spoken(text: String): String =
@@ -216,10 +258,12 @@ class AssistantController(
     }
 
     private fun answer(answer: ConfirmationAnswer, phrase: String) {
-        val pending = agent.pendingConfirmation() ?: return
         confirmationJob?.cancel()
+        val pending = agent.pendingConfirmation()
+        counter += 1
+        val utteranceId = pending?.intent?.utteranceId ?: ("u-" + clock.nowMillis() + "-" + counter)
         scope.launch {
-            applyReply(agent.handle(Utterance.Answer(pending.intent.utteranceId, phrase, answer), deviceState()))
+            applyReply(agent.handle(Utterance.Answer(utteranceId, phrase, answer), deviceState()))
         }
     }
 
@@ -242,8 +286,10 @@ class AssistantController(
                         ),
                     )
                 }
-                speak(reply.prompt)
-                scheduleConfirmation(utteranceId, reply.deadlineMillis)
+                lastSpoken = reply.prompt
+                tts.speak(reply.prompt) {
+                    onPromptSpoken(utteranceId)
+                }
             }
             is AgentReply.Done -> show(reply.message, reply.undoAvailable)
             is AgentReply.AskAgain -> {
@@ -260,6 +306,28 @@ class AssistantController(
             is AgentReply.Nothing -> show(reply.message)
         }
         scope.launch { refresh() }
+    }
+
+    /**
+     * Синтез договорил вопрос — только теперь начинается окно подтверждения.
+     * Запоздалый вызов (подтверждение уже снято ответом, отменой или новой
+     * командой) ничего не делает.
+     */
+    private fun onPromptSpoken(utteranceId: String) {
+        scope.launch {
+            val deadline = agent.confirmationPromptFinished(utteranceId) ?: return@launch
+            val current = agent.pendingConfirmation() ?: return@launch
+            if (current.intent.utteranceId != utteranceId) return@launch
+            _state.update { state ->
+                val ui = state.confirmation
+                if (ui != null && ui.utteranceId == utteranceId) {
+                    state.copy(confirmation = ui.copy(deadlineMillis = deadline))
+                } else {
+                    state
+                }
+            }
+            scheduleConfirmation(utteranceId, deadline)
+        }
     }
 
     /**
@@ -339,5 +407,6 @@ class AssistantController(
     private companion object {
         const val JOURNAL_LIMIT = 50
         const val MAX_SPOKEN_CHARS = 900
+        const val CANCELLED_MESSAGE = "Отменил. Ничего не делаю."
     }
 }

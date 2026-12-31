@@ -4,13 +4,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import net.jarvis.agent.assistant.AssistantController
+import net.jarvis.agent.bridge.FallbackRouter
 import net.jarvis.agent.bridge.SummaryProvider
 import net.jarvis.agent.core.ConfirmMode
 import net.jarvis.agent.core.DeviceState
 import net.jarvis.agent.core.GateConfig
 import net.jarvis.agent.di.CancelHub
+import net.jarvis.agent.llm.ChatMessage
+import net.jarvis.agent.llm.LlmAnswer
+import net.jarvis.agent.llm.LlmClient
+import net.jarvis.agent.llm.LlmResult
+import net.jarvis.agent.llm.LlmRouter
 import net.jarvis.agent.voice.ListeningSession
 import net.jarvis.agent.voice.SttEvent
+import net.jarvis.agent.voice.TextToSpeech
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,6 +46,20 @@ class AssistantControllerTest {
             clock = harness.clock,
         )
         return Rig(controller, stt, tts)
+    }
+
+    /** Ответ на фразе, ушедшей в модель, приходит из IO-потока — ждём его. */
+    private fun awaitResult(controller: AssistantController, expected: String, timeoutMillis: Long = 3_000L) {
+        var waited = 0L
+        while (waited < timeoutMillis) {
+            if (controller.state.value.result.contains(expected)) return
+            Thread.sleep(20L)
+            waited += 20L
+        }
+        assertTrue(
+            "не дождался ответа «" + expected + "», сейчас: " + controller.state.value.result,
+            controller.state.value.result.contains(expected),
+        )
     }
 
     /** Окно подтверждения закрывается само — ждём этого, а не угадываем паузу. */
@@ -228,5 +249,168 @@ class AssistantControllerTest {
         assertFalse(rig.controller.isIdle())
         rig.controller.stopVoice()
         assertTrue(rig.controller.isIdle())
+    }
+
+    /** Синтез с ручным окончанием озвучки: окно подтверждения ждёт его сигнала. */
+    private class ManualTts : TextToSpeech {
+        val spoken = mutableListOf<String>()
+        var stops = 0
+        private var pendingDone: (() -> Unit)? = null
+
+        override val ready: Boolean = true
+
+        override fun speak(text: String) {
+            spoken += text
+            pendingDone = null
+        }
+
+        override fun speak(text: String, onDone: () -> Unit) {
+            spoken += text
+            pendingDone = onDone
+        }
+
+        fun finishSpeech() {
+            val callback = pendingDone
+            pendingDone = null
+            callback?.invoke()
+        }
+
+        override fun stop() {
+            stops += 1
+            pendingDone = null
+        }
+
+        override fun release() = Unit
+    }
+
+    private fun controllerWith(
+        harness: Harness,
+        tts: TextToSpeech,
+        stt: FakeStt = FakeStt(),
+        fallback: FallbackRouter? = null,
+    ): AssistantController = AssistantController(
+        agent = harness.agent,
+        nlu = harness.nlu,
+        factory = harness.factory,
+        stt = stt,
+        tts = tts,
+        journal = harness.journal,
+        summary = SummaryProvider(harness.store, harness.battery, harness.clock),
+        deviceState = { DeviceState() },
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        clock = harness.clock,
+        fallback = fallback,
+    )
+
+    @Test
+    fun countdownStartsOnlyAfterPromptIsSpoken() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 80))
+        val tts = ManualTts()
+        val stt = FakeStt()
+        val controller = controllerWith(harness, tts, stt)
+
+        stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(controller.state.value.confirmation)
+
+        Thread.sleep(200)
+        assertNotNull(controller.state.value.confirmation)
+        assertTrue(harness.dialer.calls.isEmpty())
+
+        tts.finishSpeech()
+        awaitConfirmationClosed(controller)
+
+        assertNull(controller.state.value.confirmation)
+        assertEquals(listOf("+79990001122" to false), harness.dialer.calls)
+    }
+
+    @Test
+    fun microphonePressCancelsCountdownConfirmation() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 80))
+        val rig = rig(harness)
+        rig.stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(rig.controller.state.value.confirmation)
+
+        rig.controller.startListening()
+
+        assertNull(rig.controller.state.value.confirmation)
+        assertEquals("Отменил. Ничего не делаю.", rig.controller.state.value.result)
+        assertNull(harness.agent.pendingConfirmation())
+        Thread.sleep(160)
+        assertTrue(harness.dialer.calls.isEmpty())
+    }
+
+    @Test
+    fun recognitionProblemCancelsPendingConfirmation() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 5_000))
+        val rig = rig(harness)
+        rig.stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(harness.agent.pendingConfirmation())
+
+        rig.stt.emit(SttEvent.NoMatch)
+
+        assertNull(harness.agent.pendingConfirmation())
+        assertNull(rig.controller.state.value.confirmation)
+        assertEquals(ListeningSession.NO_SPEECH, rig.controller.state.value.result)
+    }
+
+    @Test
+    fun unclearPhraseCancelsPendingConfirmation() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 5_000))
+        val rig = rig(harness)
+        rig.stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(harness.agent.pendingConfirmation())
+
+        rig.stt.emit(SttEvent.Final("Бла-бла-бла непонятное", 0.4))
+
+        assertNull(harness.agent.pendingConfirmation())
+        assertTrue(harness.dialer.calls.isEmpty())
+    }
+
+    @Test
+    fun stopVoiceCancelsCountdownWithoutAction() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 80))
+        val rig = rig(harness)
+        rig.stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(harness.agent.pendingConfirmation())
+
+        rig.controller.stopVoice()
+
+        assertNull(harness.agent.pendingConfirmation())
+        Thread.sleep(160)
+        assertTrue(harness.dialer.calls.isEmpty())
+    }
+
+    @Test
+    fun answerWithoutPendingConfirmationIsReported() {
+        val harness = Harness()
+        val rig = rig(harness)
+
+        rig.controller.answerYes()
+        assertEquals("Не жду подтверждения.", rig.controller.state.value.result)
+
+        rig.controller.answerNo()
+        assertEquals("Нечего отменять.", rig.controller.state.value.result)
+        assertTrue(rig.tts.spoken.contains("Не жду подтверждения."))
+        assertTrue(rig.tts.spoken.contains("Нечего отменять."))
+    }
+
+    @Test
+    fun doNotRecordThisSkipsPhraseAnsweredByModel() {
+        val harness = Harness()
+        val client = object : LlmClient {
+            override fun chat(messages: List<ChatMessage>, model: String?): LlmResult =
+                LlmResult.Ok(LlmAnswer("{\"answer\":\"Борщ варится около часа.\"}", "test"))
+        }
+        val fallback = FallbackRouter(LlmRouter(client), harness.registry)
+        val tts = FakeTts()
+        val stt = FakeStt()
+        val controller = controllerWith(harness, tts, stt, fallback)
+
+        stt.emit(SttEvent.Final("Не записывай это", 1.0))
+        val before = runBlocking { harness.journal.size() }
+        stt.emit(SttEvent.Final("Свари мне борщ", 1.0))
+        awaitResult(controller, "Борщ варится")
+
+        assertEquals(before, runBlocking { harness.journal.size() })
     }
 }

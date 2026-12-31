@@ -113,4 +113,111 @@ class AgentExpireTest {
             assertEquals("подтверждение: отсчёт прошёл", journal.recent(2)[1].decision)
         }
     }
+
+    @Test
+    fun promptFinishedRestartsWindowFromEndOfSpeech() {
+        runBlocking {
+            val clock = FixedClock(1_000L)
+            val tool = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val agent = Agent(registryOf(tool), InMemoryJournal(), clock)
+
+            agent.handle(Utterance.Command(intent("call.dial", utteranceId = "u1")))
+            clock.advance(2_900L)
+            val deadline = agent.confirmationPromptFinished("u1")
+
+            assertEquals(6_900L, deadline)
+            assertNotNull(agent.pendingConfirmation())
+            assertEquals(false, agent.pendingConfirmation()!!.isExpired(6_899L))
+            clock.advance(2_999L)
+            val silence = agent.handle(Utterance.Silence("u1"))
+            assertTrue(silence is AgentReply.AskConfirmation)
+            assertEquals(0, tool.executions.size)
+
+            val reply = agent.expire("u1")
+            assertTrue(reply is AgentReply.Done)
+            assertEquals(1, tool.executions.size)
+        }
+    }
+
+    @Test
+    fun promptFinishedIgnoresStaleUtterance() {
+        runBlocking {
+            val clock = FixedClock(1_000L)
+            val tool = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val agent = Agent(registryOf(tool), InMemoryJournal(), clock)
+
+            agent.handle(Utterance.Command(intent("call.dial", utteranceId = "u1")))
+
+            assertEquals(null, agent.confirmationPromptFinished("u2"))
+        }
+    }
+
+    @Test
+    fun expiredConfirmationDoesNotRunOnNextCommand() {
+        runBlocking {
+            val clock = FixedClock(1_000L)
+            val dangerous = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val safe = FakeTool(ToolSpec("flashlight.on", ArgsSchema.EMPTY, { _, _ -> 0 }))
+            val agent = Agent(registryOf(dangerous, safe), InMemoryJournal(), clock)
+
+            agent.handle(Utterance.Command(intent("call.dial", utteranceId = "u1")))
+            clock.advance(3_001L)
+            val reply = agent.handle(Utterance.Command(intent("flashlight.on", utteranceId = "u2")))
+
+            assertTrue(reply is AgentReply.Done)
+            assertEquals(0, dangerous.executions.size)
+            assertEquals(1, safe.executions.size)
+            assertNull(agent.pendingConfirmation())
+        }
+    }
+
+    @Test
+    fun expiredConfirmationAnswerIsCancelled() {
+        runBlocking {
+            val clock = FixedClock(1_000L)
+            val tool = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val agent = Agent(registryOf(tool), InMemoryJournal(), clock)
+
+            agent.handle(Utterance.Command(intent("call.dial", utteranceId = "u1")))
+            clock.advance(3_001L)
+            val reply = agent.handle(Utterance.Answer("u1", "да", ConfirmationAnswer.YES))
+
+            assertTrue(reply is AgentReply.Cancelled)
+            assertEquals(0, tool.executions.size)
+            assertNull(agent.pendingConfirmation())
+        }
+    }
+
+    @Test
+    fun notUnderstoodPhraseCancelsPendingConfirmation() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val agent = agentWith(tool)
+
+            agent.handle(Utterance.Command(intent("call.dial")))
+
+            val reply = agent.handle(Utterance.NotUnderstood("u2", "фыва", 0.3))
+
+            assertTrue(reply is AgentReply.AskAgain)
+            assertNull(agent.pendingConfirmation())
+            assertNull(agent.expire("u1"))
+            assertEquals(0, tool.executions.size)
+        }
+    }
+
+    @Test
+    fun dropWaitingRemovesPendingWithoutExecution() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("call.dial", ArgsSchema.EMPTY, { _, _ -> 2 }))
+            val agent = agentWith(tool)
+
+            agent.handle(Utterance.Command(intent("call.dial")))
+            val dropped = agent.dropWaiting()
+
+            assertNotNull(dropped.confirmation)
+            assertNull(agent.pendingConfirmation())
+            assertNull(agent.expire("u1"))
+            assertEquals(0, tool.executions.size)
+        }
+    }
 }

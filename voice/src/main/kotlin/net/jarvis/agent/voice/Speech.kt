@@ -28,6 +28,17 @@ interface SpeechToText {
 interface TextToSpeech {
     val ready: Boolean
     fun speak(text: String)
+
+    /**
+     * Озвучить текст и сообщить, когда синтез закончил фразу: окно
+     * подтверждения отсчитывается с конца озвучки, а не с её начала.
+     * Реализация по умолчанию сообщает сразу (двойники и движки без callback).
+     */
+    fun speak(text: String, onDone: () -> Unit) {
+        speak(text)
+        onDone()
+    }
+
     fun stop()
     fun release()
 }

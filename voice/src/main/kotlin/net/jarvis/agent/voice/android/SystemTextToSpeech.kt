@@ -2,9 +2,12 @@ package net.jarvis.agent.voice.android
 
 import android.content.Context
 import android.os.Bundle
+import android.speech.tts.UtteranceProgressListener
 import net.jarvis.agent.voice.TextToSpeech
 import net.jarvis.agent.voice.VoiceSettings
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Системный синтез речи android.speech.tts, русский голос.
@@ -25,11 +28,13 @@ class SystemTextToSpeech(
 
     private var volumePercent = initialVolume.coerceIn(0, 100)
     private var selected: String? = null
+    private val pendingCallbacks = ConcurrentHashMap<String, () -> Unit>()
+    private val utteranceSeq = AtomicLong(0)
 
     override val ready: Boolean get() = isReady
 
     init {
-        engine = android.speech.tts.TextToSpeech(appContext) { status ->
+        val tts = android.speech.tts.TextToSpeech(appContext) { status ->
             if (status == android.speech.tts.TextToSpeech.SUCCESS) {
                 val result = engine?.setLanguage(Locale.forLanguageTag("ru-RU"))
                 isReady = result != android.speech.tts.TextToSpeech.LANG_MISSING_DATA &&
@@ -37,18 +42,47 @@ class SystemTextToSpeech(
                 if (isReady) initialVoice?.let { name -> selectVoice(name) }
             }
         }
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) = finishUtterance(utteranceId)
+            override fun onError(utteranceId: String?) = finishUtterance(utteranceId)
+            override fun onError(utteranceId: String?, errorCode: Int) = finishUtterance(utteranceId)
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = finishUtterance(utteranceId)
+        })
+        engine = tts
     }
 
     override fun speak(text: String) {
-        val tts = engine ?: return
-        if (!isReady || text.isBlank()) return
+        speak(text) {}
+    }
+
+    override fun speak(text: String, onDone: () -> Unit) {
+        val tts = engine
+        if (tts == null || !isReady || text.isBlank()) {
+            onDone()
+            return
+        }
+        val id = "jarvis-" + utteranceSeq.incrementAndGet()
+        pendingCallbacks.clear()
+        pendingCallbacks[id] = onDone
         val params = Bundle().apply {
             putFloat(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_VOLUME, volumePercent / 100f)
         }
-        tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params, "jarvis-" + System.currentTimeMillis())
+        val result = tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, params, id)
+        if (result != android.speech.tts.TextToSpeech.SUCCESS) {
+            pendingCallbacks.remove(id)
+            onDone()
+        }
+    }
+
+    /** Синтез закончил (или прервал) фразу — сообщаем тому, кто ждёт конца озвучки. */
+    private fun finishUtterance(utteranceId: String?) {
+        if (utteranceId == null) return
+        pendingCallbacks.remove(utteranceId)?.invoke()
     }
 
     override fun stop() {
+        pendingCallbacks.clear()
         try {
             engine?.stop()
         } catch (e: Exception) {
@@ -57,6 +91,7 @@ class SystemTextToSpeech(
     }
 
     override fun release() {
+        pendingCallbacks.clear()
         try {
             engine?.shutdown()
         } catch (e: Exception) {

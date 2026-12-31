@@ -97,7 +97,7 @@ class Gate(
         }
 
         val raw = tool.spec.level(intent.args, device).coerceIn(0, 3)
-        val level = if (config.strict && raw == 1) 2 else raw
+        val level = if (config.strict && raw == 1 && !tool.spec.exemptFromStrict) 2 else raw
         JarvisLog.d("gate", intent.toolId + ": уровень " + raw + (if (level != raw) " → строгий режим: " + level else ""))
         val description = tool.describe(intent.args)
 
