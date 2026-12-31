@@ -2,6 +2,18 @@
 
 Все сборки до 1.0.0 подписывались debug-ключом (ADR-004); релизы 1.0.0 и 1.0.1 подписаны своим ключом (ADR-072). Ни одна версия не проверялась на телефоне: Honor 200 Pro не подключался, `adb devices` пуст.
 
+## 1.0.3 — 31 декабря 2026 (блок 10)
+
+versionCode 10. Подпись та же, что у 1.0.0–1.0.2: CN=Jarvis Release. Тег `v1.0.3`.
+
+- Отладочный вход фразой через extras intent (`jarvis_phrase`, `jarvis_answer`, `jarvis_cancel`): работает только в debug-сборке (`BuildConfig.DEBUG`), в release недоступен (ADR-079).
+- `MainActivity` обрабатывает вход в `onCreate` и `onNewIntent`, в манифесте `launchMode="singleTop"`.
+- Исправлено (найдено приёмкой на эмуляторе): агент приложения собирается через `buildAppAgent` с `BridgeClarificationResolver` — «Поставь будильник» → «через минуту» снова ставит будильник на устройстве, а не отвечает «Не понял. Повтори, пожалуйста.» (ADR-080).
+- Исправлено: проверка звонка ждёт `OFFHOOK` до 5 секунд — ответ «Сделал, но проверить результат не удалось» больше не появляется, пока трубка поднимается (ADR-080).
+- Исправлено: «Таймер на 1 минуту запущен.» вместо «Таймер на 1 минута запущен.» — `TimeFormat.duration` в винительном падеже для 1 минуты и 1 секунды.
+- Приёмка на эмуляторе: скрипт `tools/emulator-acceptance.ps1` и сценарии `tools/emulator-scenarios.json`; итоги — `docs/emulator-acceptance.md` (+ `.json`), скриншоты — `docs/emulator/`.
+- Тесты: gradle.bat test --rerun-tasks — 4264 прогона, 2132 разных теста в 98 наборах (196 XML-файлов), 0 падений, 0 ошибок, 0 пропусков; 12 новых тестов: DebugEntryTest — 10, appAgentWiringRemembersClarification — 1, dialVerifyWaitsUntilCallGoesOffhook — 1
+
 ## 1.0.2 — 31 декабря 2026 (блок 9)
 
 versionCode 9. Подпись та же, что у 1.0.0 и 1.0.1: CN=Jarvis Release. Тег `v1.0.2`.
