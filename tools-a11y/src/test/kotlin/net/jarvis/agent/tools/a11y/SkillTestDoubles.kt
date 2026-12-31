@@ -59,6 +59,7 @@ class ScriptedDriver(
     var onDump: (() -> Unit)? = null
     val failOnce: MutableSet<String> = mutableSetOf()
     val actions: MutableList<String> = mutableListOf()
+    val typed: MutableList<Pair<String, String>> = mutableListOf()
     val opened: MutableList<String> = mutableListOf()
     var dumps: Int = 0
 
@@ -92,6 +93,7 @@ class ScriptedDriver(
     override suspend fun setText(node: UiNode, value: String): ActionResult {
         val key = if (node.id.isNotEmpty()) node.id else node.text
         actions += "text:" + key + "=" + value
+        typed += key to value
         if (setTextResult !is ActionResult.Done) return setTextResult
         if (ignoreSetText) return ActionResult.Done
         val index = current.nodes.indexOf(node)

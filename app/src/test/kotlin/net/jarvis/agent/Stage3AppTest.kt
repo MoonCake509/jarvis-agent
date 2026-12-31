@@ -61,6 +61,7 @@ private fun whatsappTree(): ScreenTree = ScreenTree(
         UiNode(id = "com.whatsapp:id/search", text = "Поиск", clickable = true, editable = true),
         UiNode(id = "com.whatsapp:id/entry", text = "", editable = true),
         UiNode(id = "com.whatsapp:id/send", text = "Отправить", clickable = true),
+        UiNode(text = "Елена", clickable = true),
     ),
 )
 
@@ -101,6 +102,8 @@ class Stage3AppTest {
         val typed = mutableListOf<Pair<String, String>>()
         var dumps = 0
         var openResult: ActionResult = ActionResult.Done
+        var onClick: ((UiNode) -> ScreenTree?)? = null
+        var afterSetText: ((UiNode, String) -> ScreenTree?)? = null
 
         override suspend fun dump(): DumpResult {
             dumps++
@@ -109,6 +112,7 @@ class Stage3AppTest {
 
         override suspend fun click(node: UiNode): ActionResult {
             clicked += node.label
+            onClick?.invoke(node)?.let { tree = it }
             return ActionResult.Done
         }
 
@@ -129,6 +133,7 @@ class Stage3AppTest {
                 }
             }
             tree = tree.copy(nodes = updated)
+            afterSetText?.invoke(node, value)?.let { tree = it }
             return ActionResult.Done
         }
 
@@ -364,6 +369,86 @@ class Stage3AppTest {
         assertTrue((done as AgentReply.Done).message.lowercase().contains("елене"))
         assertEquals(listOf("com.whatsapp"), rig.driver.opened)
         assertTrue(rig.driver.typed.contains("com.whatsapp:id/search" to "елен"))
+        assertTrue(rig.driver.typed.contains("com.whatsapp:id/entry" to "буду в 8"))
+    }
+
+    private fun whatsappSearchResults(query: String, vararg rows: String): ScreenTree = ScreenTree(
+        "com.whatsapp",
+        "WhatsApp",
+        listOf(UiNode(id = "com.whatsapp:id/search", text = query, clickable = false, editable = true)) +
+            rows.map { UiNode(text = it, clickable = true) },
+    )
+
+    private fun whatsappChat(header: String): ScreenTree = ScreenTree(
+        "com.whatsapp",
+        "WhatsApp",
+        listOf(
+            UiNode(text = header),
+            UiNode(id = "com.whatsapp:id/entry", text = "", editable = true),
+            UiNode(id = "com.whatsapp:id/send", text = "Отправить", clickable = true),
+        ),
+    )
+
+    @Test
+    fun whatsappExactChatWinsWhenGroupIsAbove() {
+        val rig = Rig()
+        rig.driver.afterSetText = { node, value ->
+            if (node.id == "com.whatsapp:id/search" && value == "елен") {
+                whatsappSearchResults(value, "Подарок для Елены", "Елена")
+            } else {
+                null
+            }
+        }
+        rig.driver.onClick = { node ->
+            if (node.text == "Подарок для Елены" || node.text == "Елена") whatsappChat(node.text) else null
+        }
+
+        val asked = rig.say("Отправь сообщение в WhatsApp Елене: буду в 8")
+        assertTrue(asked is AgentReply.AskConfirmation)
+        val done = rig.harness.answer(ConfirmationAnswer.YES)
+
+        assertTrue("ожидалось выполнение, получено: " + done, done is AgentReply.Done)
+        assertTrue((done as AgentReply.Done).message.lowercase().contains("елене"))
+        assertTrue(rig.driver.clicked.contains("Елена"))
+        assertFalse(rig.driver.clicked.contains("Подарок для Елены"))
+        assertTrue(rig.driver.typed.contains("com.whatsapp:id/entry" to "буду в 8"))
+    }
+
+    @Test
+    fun whatsappPartialMatchAsksChoiceAndSendsToChosenChat() {
+        val rig = Rig(clock = TickingClock())
+        rig.driver.afterSetText = { node, value ->
+            if (node.id == "com.whatsapp:id/search" && value == "елен") {
+                whatsappSearchResults(value, "Подарок для Елены", "Елена Петровна")
+            } else {
+                null
+            }
+        }
+        rig.driver.onClick = { node ->
+            if (node.text == "Подарок для Елены" || node.text == "Елена Петровна") whatsappChat(node.text) else null
+        }
+
+        val asked = rig.say("Отправь сообщение в WhatsApp Елене: буду в 8")
+        assertTrue(asked is AgentReply.AskConfirmation)
+        val clarify = rig.harness.answer(ConfirmationAnswer.YES)
+
+        assertTrue("ожидался вопрос-выбор, получено: " + clarify, clarify is AgentReply.AskAgain)
+        val question = (clarify as AgentReply.AskAgain).message
+        assertTrue(question.contains("Подарок для Елены"))
+        assertTrue(question.contains("Елена Петровна"))
+        val pending = rig.harness.agent.pendingClarification()
+        assertNotNull(pending)
+        assertEquals(listOf("Подарок для Елены", "Елена Петровна"), pending!!.options)
+        assertTrue(rig.driver.typed.none { it.first == "com.whatsapp:id/entry" })
+
+        val confirm = rig.harness.say("Елена Петровна")
+        assertTrue("ожидалось подтверждение уровня 3, получено: " + confirm, confirm is AgentReply.AskConfirmation)
+        assertEquals(3, (confirm as AgentReply.AskConfirmation).level)
+        val done = rig.harness.answer(ConfirmationAnswer.YES)
+
+        assertTrue("ожидалось выполнение, получено: " + done, done is AgentReply.Done)
+        assertTrue(rig.driver.clicked.contains("Елена Петровна"))
+        assertFalse(rig.driver.clicked.contains("Подарок для Елены"))
         assertTrue(rig.driver.typed.contains("com.whatsapp:id/entry" to "буду в 8"))
     }
 

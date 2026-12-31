@@ -4,6 +4,7 @@ import net.jarvis.agent.core.ArgField
 import net.jarvis.agent.core.ArgType
 import net.jarvis.agent.core.Args
 import net.jarvis.agent.core.ArgsSchema
+import net.jarvis.agent.core.Clarification
 import net.jarvis.agent.core.Tool
 import net.jarvis.agent.core.ToolCategory
 import net.jarvis.agent.core.ToolResult
@@ -18,6 +19,16 @@ abstract class SkillTool(protected val runner: SkillRunner) : Tool {
 
     @Volatile
     protected var lastFinished: SkillResult.Finished? = null
+
+    /** Варианты чатов из последнего вопроса-выбора: id варианта — его номер с 1. */
+    @Volatile
+    protected var lastChoices: List<String> = emptyList()
+
+    /** Название варианта, выбранного владельцем (аргумент id), или пусто. */
+    protected fun chosen(args: Args): String {
+        val id = args.number("id") ?: return ""
+        return lastChoices.getOrNull(id.toInt() - 1).orEmpty()
+    }
 
     /** Навык по аргументам; null — аргументов не хватает, навык не запускается. */
     protected abstract fun build(args: Args): Skill?
@@ -36,6 +47,7 @@ abstract class SkillTool(protected val runner: SkillRunner) : Tool {
         val skill = build(args) ?: return refusal(args)
         val outcome = runner.run(skill)
         if (outcome is SkillResult.Finished) lastFinished = outcome
+        if (outcome is SkillResult.Ambiguous) lastChoices = outcome.options
         return toToolResult(skill, outcome)
     }
 
@@ -67,6 +79,12 @@ abstract class SkillTool(protected val runner: SkillRunner) : Tool {
             message = "Не успел: " + outcome.step + ". Навык «" + skill.title + "» не закончен." + fallback(skill),
             failure = "timeout",
         )
+        is SkillResult.Ambiguous -> ToolResult(
+            ok = false,
+            message = outcome.question,
+            failure = "ambiguous",
+            clarification = Clarification(outcome.question, outcome.options, outcome.optionIds),
+        )
         SkillResult.ServiceUnavailable -> ToolResult(
             ok = false,
             message = "Служба доступности не включена. Включи её в настройках приложения.",
@@ -94,6 +112,7 @@ class WhatsAppSendTool(runner: SkillRunner) : SkillTool(runner) {
             ArgField("name", ArgType.TEXT),
             ArgField("text", ArgType.TEXT),
             ArgField("nameKey", ArgType.TEXT, required = false),
+            ArgField("id", ArgType.NUMBER, required = false),
         ),
         level = { _, _ -> 3 },
         offline = true,
@@ -101,14 +120,16 @@ class WhatsAppSendTool(runner: SkillRunner) : SkillTool(runner) {
         inverse = null,
     )
 
-    override fun describe(args: Args): String =
-        "отправить в WhatsApp «" + args.text("name").orEmpty() + "»: «" + args.text("text").orEmpty() + "»"
+    override fun describe(args: Args): String {
+        val name = chosen(args).ifEmpty { args.text("name").orEmpty() }
+        return "отправить в WhatsApp «" + name + "»: «" + args.text("text").orEmpty() + "»"
+    }
 
     override fun build(args: Args): Skill? {
         val name = args.text("name")?.trim().orEmpty()
         val text = args.text("text")?.trim().orEmpty()
         if (name.isEmpty() || text.isEmpty()) return null
-        return Skills.whatsappSend(name, text, searchKey(args, name))
+        return Skills.whatsappSend(name, text, searchKey(args, name), chosen(args))
     }
 
     override fun refusal(args: Args): ToolResult = when {
@@ -132,6 +153,7 @@ class WhatsAppReplyTool(runner: SkillRunner) : SkillTool(runner) {
             ArgField("text", ArgType.TEXT),
             ArgField("name", ArgType.TEXT, required = false),
             ArgField("nameKey", ArgType.TEXT, required = false),
+            ArgField("id", ArgType.NUMBER, required = false),
         ),
         level = { _, _ -> 3 },
         offline = true,
@@ -140,7 +162,7 @@ class WhatsAppReplyTool(runner: SkillRunner) : SkillTool(runner) {
     )
 
     override fun describe(args: Args): String {
-        val name = args.text("name")?.trim().orEmpty()
+        val name = chosen(args).ifEmpty { args.text("name")?.trim().orEmpty() }
         val where = if (name.isEmpty()) "в открытом чате" else "в чате с " + name
         return "ответить " + where + ": «" + args.text("text").orEmpty() + "»"
     }
@@ -149,7 +171,7 @@ class WhatsAppReplyTool(runner: SkillRunner) : SkillTool(runner) {
         val text = args.text("text")?.trim().orEmpty()
         if (text.isEmpty()) return null
         val name = args.text("name")?.trim()?.takeIf { it.isNotEmpty() }
-        return Skills.whatsappReply(name, text, name?.let { searchKey(args, it) })
+        return Skills.whatsappReply(name, text, name?.let { searchKey(args, it) }, chosen(args))
     }
 
     override fun refusal(args: Args): ToolResult =
@@ -163,20 +185,26 @@ class VoiceMessageTool(runner: SkillRunner) : SkillTool(runner) {
         id = "skill.voice_message",
         title = "отправить голосовое сообщение",
         category = ToolCategory.CONNECT,
-        args = ArgsSchema.of(ArgField("name", ArgType.TEXT), ArgField("nameKey", ArgType.TEXT, required = false)),
+        args = ArgsSchema.of(
+            ArgField("name", ArgType.TEXT),
+            ArgField("nameKey", ArgType.TEXT, required = false),
+            ArgField("id", ArgType.NUMBER, required = false),
+        ),
         level = { _, _ -> 3 },
         offline = true,
         allowedWhenLocked = false,
         inverse = null,
     )
 
-    override fun describe(args: Args): String =
-        "отправить голосовое сообщение «" + args.text("name").orEmpty() + "»"
+    override fun describe(args: Args): String {
+        val name = chosen(args).ifEmpty { args.text("name").orEmpty() }
+        return "отправить голосовое сообщение «" + name + "»"
+    }
 
     override fun build(args: Args): Skill? {
         val name = args.text("name")?.trim().orEmpty()
         if (name.isEmpty()) return null
-        return Skills.voiceMessage(name, searchKey(args, name))
+        return Skills.voiceMessage(name, searchKey(args, name), chosen(args))
     }
 
     override fun refusal(args: Args): ToolResult =
@@ -190,19 +218,26 @@ class VideoCallTool(runner: SkillRunner) : SkillTool(runner) {
         id = "skill.video_call",
         title = "видеозвонок",
         category = ToolCategory.CONNECT,
-        args = ArgsSchema.of(ArgField("name", ArgType.TEXT), ArgField("nameKey", ArgType.TEXT, required = false)),
+        args = ArgsSchema.of(
+            ArgField("name", ArgType.TEXT),
+            ArgField("nameKey", ArgType.TEXT, required = false),
+            ArgField("id", ArgType.NUMBER, required = false),
+        ),
         level = { _, _ -> 3 },
         offline = true,
         allowedWhenLocked = false,
         inverse = null,
     )
 
-    override fun describe(args: Args): String = "видеозвонок «" + args.text("name").orEmpty() + "»"
+    override fun describe(args: Args): String {
+        val name = chosen(args).ifEmpty { args.text("name").orEmpty() }
+        return "видеозвонок «" + name + "»"
+    }
 
     override fun build(args: Args): Skill? {
         val name = args.text("name")?.trim().orEmpty()
         if (name.isEmpty()) return null
-        return Skills.videoCall(name, searchKey(args, name))
+        return Skills.videoCall(name, searchKey(args, name), chosen(args))
     }
 
     override fun refusal(args: Args): ToolResult =

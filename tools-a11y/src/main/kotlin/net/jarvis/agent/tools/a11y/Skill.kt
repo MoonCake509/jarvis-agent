@@ -20,6 +20,14 @@ sealed class Step {
 
     data class ClickByText(val text: String) : Step()
 
+    /**
+     * Открыть чат в результатах поиска WhatsApp по точному названию.
+     * key — ключ поиска (каноническая форма имени), name — имя, как его
+     * назвал владелец (для отказа и вопроса), chosen — название варианта,
+     * выбранного владельцем в вопросе-выборе (пусто — единственное точное).
+     */
+    data class OpenChat(val key: String, val name: String = key, val chosen: String = "") : Step()
+
     /** Долгое нажатие: кнопка микрофона, удержание записи. */
     data class LongClick(val id: String = "", val text: String = "") : Step()
 
@@ -48,6 +56,7 @@ sealed class Step {
         is WaitFor -> "дождаться «" + (if (text.isNotEmpty()) text else id) + "»"
         is ClickById -> "нажать на элемент " + id
         is ClickByText -> "нажать «" + text + "»"
+        is OpenChat -> "открыть чат «" + (if (chosen.isNotEmpty()) chosen else name) + "»"
         is LongClick -> "удержать «" + (if (text.isNotEmpty()) text else id) + "»"
         is SetText -> "вставить текст"
         is ToggleTo -> "переключить в состояние «" + (if (on) onText else offText) + "»"

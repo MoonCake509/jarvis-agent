@@ -93,16 +93,16 @@ object Skills {
     private const val CHAT_TIMEOUT = 8_000L
 
     /**
-     * Открыть чат WhatsApp по имени: поиск, выбор, проверка имени чата. Искать
-     * можно по канонической форме имени: «елен» находит чат «Елена».
+     * Открыть чат WhatsApp по имени: поиск по канонической форме («елен»
+     * находит «Елена») и выбор только по точному названию чата (блок 17).
+     * Похожие варианты — вопрос-выбор, чужие чаты не открываются.
      */
-    private fun openChat(search: String): List<Step> = listOf(
+    private fun openChat(search: String, contact: String = search, chosen: String = ""): List<Step> = listOf(
         Step.OpenApp(SkillPackages.WHATSAPP),
         Step.WaitFor(id = WhatsAppIds.SEARCH, timeoutMillis = CHAT_TIMEOUT),
         Step.ClickById(WhatsAppIds.SEARCH),
         Step.SetText(value = search, id = WhatsAppIds.SEARCH),
-        Step.ClickByText(search),
-        Step.AssertText(search),
+        Step.OpenChat(key = search, name = contact, chosen = chosen),
     )
 
     private fun sendText(text: String): List<Step> = listOf(
@@ -116,12 +116,12 @@ object Skills {
      * «Отправь сообщение в WhatsApp Елене: …» — уровень 3. На экране ищем по
      * searchKey (каноническая форма имени), владельцу говорим про contact.
      */
-    fun whatsappSend(contact: String, text: String, searchKey: String = contact): Skill = Skill(
+    fun whatsappSend(contact: String, text: String, searchKey: String = contact, chosen: String = ""): Skill = Skill(
         id = "skill.whatsapp_send",
         title = "отправить сообщение в WhatsApp",
-        description = "открыть чат, проверить имя, вставить текст, отправить и убедиться, что сообщение появилось",
+        description = "открыть чат по точному названию, вставить текст, отправить и убедиться, что сообщение появилось",
         packages = SkillPackages.WHATSAPP_SET,
-        steps = openChat(searchKey) + sendText(text),
+        steps = openChat(searchKey, contact, chosen) + sendText(text),
         fallback = "Открой чат с " + contact + " в WhatsApp и отправь сообщение сам.",
         success = "Сообщение в WhatsApp отправлено: " + contact + ".",
     )
@@ -131,11 +131,11 @@ object Skills {
      * работает только в уже открытом чате: открывать чат сам агент не
      * отмечает сообщения прочитанными (ADR-019).
      */
-    fun whatsappReply(contact: String?, text: String, searchKey: String? = contact): Skill {
+    fun whatsappReply(contact: String?, text: String, searchKey: String? = contact, chosen: String = ""): Skill {
         val head = if (contact.isNullOrBlank()) {
             listOf(Step.WaitFor(id = WhatsAppIds.ENTRY, timeoutMillis = 4_000L))
         } else {
-            openChat(searchKey ?: contact)
+            openChat(searchKey ?: contact, contact, chosen)
         }
         val fallback = if (contact.isNullOrBlank()) {
             "Открой нужный чат в WhatsApp и скажи снова."
@@ -154,12 +154,12 @@ object Skills {
     }
 
     /** «Отправь голосовое сообщение»: долгое нажатие на микрофон и проверка. */
-    fun voiceMessage(contact: String, searchKey: String = contact): Skill = Skill(
+    fun voiceMessage(contact: String, searchKey: String = contact, chosen: String = ""): Skill = Skill(
         id = "skill.voice_message",
         title = "отправить голосовое сообщение",
-        description = "открыть чат, удержать кнопку микрофона и убедиться, что голосовое ушло",
+        description = "открыть чат по точному названию, удержать кнопку микрофона и убедиться, что голосовое ушло",
         packages = SkillPackages.WHATSAPP_SET,
-        steps = openChat(searchKey) + listOf(
+        steps = openChat(searchKey, contact, chosen) + listOf(
             Step.LongClick(id = WhatsAppIds.VOICE_NOTE),
             Step.Delay(1_500L),
             Step.AssertText("Голосовое"),
@@ -169,12 +169,12 @@ object Skills {
     )
 
     /** «Позвони по видеосвязи»: кнопка видеозвонка в чате. */
-    fun videoCall(contact: String, searchKey: String = contact): Skill = Skill(
+    fun videoCall(contact: String, searchKey: String = contact, chosen: String = ""): Skill = Skill(
         id = "skill.video_call",
         title = "видеозвонок",
-        description = "открыть чат с контактом и нажать кнопку видеозвонка",
+        description = "открыть чат с контактом по точному названию и нажать кнопку видеозвонка",
         packages = SkillPackages.WHATSAPP_SET,
-        steps = openChat(searchKey) + listOf(
+        steps = openChat(searchKey, contact, chosen) + listOf(
             Step.ClickById(WhatsAppIds.VIDEO_CALL),
             Step.AssertText("Звонок"),
         ),

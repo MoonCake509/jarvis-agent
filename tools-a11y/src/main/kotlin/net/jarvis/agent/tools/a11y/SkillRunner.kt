@@ -14,6 +14,17 @@ sealed class SkillResult {
 
     data class Timeout(val step: String, val log: List<String>) : SkillResult()
 
+    /**
+     * Нужен выбор владельца: на экране несколько чатов с таким названием или
+     * только похожие. options — подписи вариантов, optionIds — их номера (с 1).
+     */
+    data class Ambiguous(
+        val question: String,
+        val options: List<String>,
+        val optionIds: List<Long>,
+        val log: List<String>,
+    ) : SkillResult()
+
     object ServiceUnavailable : SkillResult()
 
     data class NotAllowed(val packageName: String) : SkillResult()
@@ -79,6 +90,7 @@ class SkillRunner(
         is Step.WaitFor -> waitFor(step, log, deadline)
         is Step.ClickById -> click(step.title(), log) { it.byId(step.id) }
         is Step.ClickByText -> click(step.title(), log) { it.byText(step.text) }
+        is Step.OpenChat -> openChat(step, log, deadline)
         is Step.LongClick -> longClick(step, log)
         is Step.SetText -> setText(step, log)
         is Step.ToggleTo -> toggleTo(step, log)
@@ -169,6 +181,98 @@ class SkillRunner(
             ActionResult.NotFound -> fail(title, "элемент исчез с экрана", log)
             is ActionResult.Failed -> fail(title, result.reason, log)
         }
+    }
+
+    /**
+     * Открыть чат по точному названию (блок 17): ждём, пока поиск покажет
+     * запрос, затем ищем точное совпадение. Одно точное — открываем; несколько
+     * точных или только похожие — возвращаем вопрос-выбор; ничего — честный отказ.
+     * Выбранный владельцем вариант (chosen) открываем по названию как есть.
+     */
+    private suspend fun openChat(step: Step.OpenChat, log: MutableList<String>, deadline: Long): SkillResult? {
+        val chosen = step.chosen.trim()
+        val waitDeadline = minOf(clock.nowMillis() + CHAT_WAIT_MILLIS, deadline)
+        var ambiguous: ChatLookup.Choose? = null
+        var ambiguousSince = 0L
+        while (true) {
+            if (control.isCancelled()) return SkillResult.Cancelled(step.title(), log.toList())
+            val look = observe(log)
+            if (look is Look.Stop) {
+                if (look.result !is SkillResult.Failed) return look.result
+            } else {
+                val tree = (look as Look.Seen).tree
+                if (chosen.isNotEmpty()) {
+                    val node = WhatsAppChats.byTitle(tree, chosen)
+                    if (node != null) return clickChat(step, node, chosen, log)
+                } else if (WhatsAppChats.searchShows(tree, step.key)) {
+                    when (val found = WhatsAppChats.lookup(tree, step.key)) {
+                        is ChatLookup.One -> return clickChat(step, found.node, found.title, log)
+                        is ChatLookup.Choose -> {
+                            if (ambiguous == null || ambiguous?.titles != found.titles) {
+                                ambiguous = found
+                                ambiguousSince = clock.nowMillis()
+                            }
+                        }
+                        ChatLookup.None -> ambiguous = null
+                    }
+                }
+            }
+            val now = clock.nowMillis()
+            if (ambiguous != null && now - ambiguousSince >= CHAT_SETTLE_MILLIS) break
+            if (now >= waitDeadline) break
+            sleeper.sleep(POLL_MILLIS)
+        }
+        val choice = ambiguous
+        if (chosen.isEmpty() && choice != null) {
+            val listed = choice.titles.joinToString("; ") { "«" + it + "»" }
+            val exact = choice.titles.any { ChatNames.exact(it, step.key) }
+            val question = if (exact) {
+                "Нашёл несколько чатов с названием «" + step.name + "»: " + listed + ". Какой открыть?"
+            } else {
+                "Точного чата «" + step.name + "» нет. Нашёл похожие: " + listed + ". Какой открыть?"
+            }
+            return SkillResult.Ambiguous(
+                question = question,
+                options = choice.titles,
+                optionIds = choice.nodes.indices.map { (it + 1).toLong() },
+                log = log.toList(),
+            )
+        }
+        val reason = if (chosen.isNotEmpty()) {
+            "выбранный чат «" + chosen + "» не нашёлся в поиске"
+        } else {
+            "не нашёл чат с точным названием «" + step.name + "» в WhatsApp"
+        }
+        return fail(step.title(), reason, log)
+    }
+
+    /** Нажать на найденную строку чата и убедиться, что открылся именно он. */
+    private suspend fun clickChat(
+        step: Step.OpenChat,
+        node: UiNode,
+        expected: String,
+        log: MutableList<String>,
+    ): SkillResult? {
+        when (val result = guarded.click(node)) {
+            ActionResult.Done -> Unit
+            ActionResult.ServiceUnavailable -> return SkillResult.ServiceUnavailable
+            ActionResult.NotAllowed -> return SkillResult.NotAllowed(lastTree?.packageName.orEmpty())
+            ActionResult.NotFound -> return fail(step.title(), "строка чата исчезла с экрана", log)
+            is ActionResult.Failed -> return fail(step.title(), result.reason, log)
+        }
+        log += step.title()
+        lookAfter(log)?.let { if (it !is SkillResult.Failed) return it }
+        val tree = lastTree
+        if (tree != null) {
+            val opened = tree.nodes.any { candidate ->
+                candidate.label.trim().equals(expected, ignoreCase = true) ||
+                    ChatNames.exact(candidate.label, expected)
+            }
+            if (!opened) {
+                return fail(step.title(), "открытый чат не совпал с названием «" + expected + "»", log)
+            }
+        }
+        return null
     }
 
     private suspend fun longClick(step: Step.LongClick, log: MutableList<String>): SkillResult? {
@@ -303,5 +407,11 @@ class SkillRunner(
     private companion object {
         const val POLL_MILLIS = 250L
         const val RETRY_DELAY_MILLIS = 500L
+
+        /** Сколько ждём, пока поиск WhatsApp покажет результаты. */
+        const val CHAT_WAIT_MILLIS = 6_000L
+
+        /** Сколько ждём после первого похожего результата: вдруг точный доедет. */
+        const val CHAT_SETTLE_MILLIS = 750L
     }
 }

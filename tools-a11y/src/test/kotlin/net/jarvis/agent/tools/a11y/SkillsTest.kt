@@ -297,6 +297,132 @@ class WhatsAppSkillsTest {
         assertEquals("Елена", Skills.voiceMessage("Елена").steps.filterIsInstance<Step.SetText>().first().value)
         assertEquals("Елена", Skills.videoCall("Елена").steps.filterIsInstance<Step.SetText>().first().value)
     }
+
+    // --- Блок 17: точное совпадение названия чата и вопрос-выбор ---
+
+    private fun searchResults(vararg rows: String): ScreenTree = screenTree(
+        WA,
+        "WhatsApp",
+        uiNode(id = WA_SEARCH, text = "", clickable = false, editable = true),
+        *rows.map { uiNode(text = it) }.toTypedArray(),
+    )
+
+    @Test
+    fun exactChatWinsOverGroupAbove() = runBlocking {
+        val driver = ScriptedDriver(
+            start = chatList(),
+            onOpenApp = mapOf(WA to chatList()),
+            onClickById = mapOf(
+                WA_SEARCH to searchResults("Подарок для Елены", "Елена"),
+                WA_ENTRY to chatScreen("Елена"),
+            ),
+            onClickByText = mapOf(
+                "Подарок для Елены" to chatScreen("Подарок для Елены"),
+                "Елена" to chatScreen("Елена"),
+            ),
+        )
+
+        val result = runnerFor(driver).run(Skills.whatsappSend("Елене", "Буду в 8", "елен"))
+
+        assertTrue("ожидалось выполнение, получено: " + result, result is SkillResult.Finished)
+        assertTrue(driver.actions.any { it == "click:Елена" })
+        assertTrue(driver.actions.none { it == "click:Подарок для Елены" })
+        assertTrue(driver.typed.contains(WA_ENTRY to "Буду в 8"))
+    }
+
+    @Test
+    fun partialMatchesAskWhichChatToOpen() = runBlocking {
+        val driver = ScriptedDriver(
+            start = chatList(),
+            onOpenApp = mapOf(WA to chatList()),
+            onClickById = mapOf(WA_SEARCH to searchResults("Подарок для Елены", "Елена Петровна")),
+            onClickByText = mapOf("Подарок для Елены" to chatScreen("Подарок для Елены")),
+        )
+
+        val result = runnerFor(driver).run(Skills.whatsappSend("Елене", "Буду в 8", "елен"))
+
+        assertTrue("ожидался вопрос-выбор, получено: " + result, result is SkillResult.Ambiguous)
+        val ask = result as SkillResult.Ambiguous
+        assertEquals(listOf("Подарок для Елены", "Елена Петровна"), ask.options)
+        assertEquals(listOf(1L, 2L), ask.optionIds)
+        assertTrue(ask.question.contains("Точного чата «Елене» нет"))
+        assertTrue(ask.question.contains("Подарок для Елены"))
+        assertTrue(ask.question.contains("Елена Петровна"))
+        assertTrue(driver.actions.none { it.startsWith("click:Подарок") || it == "click:Елена Петровна" })
+        assertTrue(driver.typed.none { it.first == WA_ENTRY })
+    }
+
+    @Test
+    fun severalExactChatsAskWhichOne() = runBlocking {
+        val driver = ScriptedDriver(
+            start = chatList(),
+            onOpenApp = mapOf(WA to chatList()),
+            onClickById = mapOf(WA_SEARCH to searchResults("Елена", "Елене")),
+            onClickByText = mapOf("Елена" to chatScreen("Елена")),
+        )
+
+        val result = runnerFor(driver).run(Skills.whatsappSend("Елене", "Буду в 8", "елен"))
+
+        assertTrue("ожидался вопрос-выбор, получено: " + result, result is SkillResult.Ambiguous)
+        assertEquals(listOf("Елена", "Елене"), (result as SkillResult.Ambiguous).options)
+        assertTrue(driver.actions.none { it == "click:Елена" })
+    }
+
+    @Test
+    fun chosenVariantOpensSelectedChat() = runBlocking {
+        val driver = ScriptedDriver(
+            start = chatList(),
+            onOpenApp = mapOf(WA to chatList()),
+            onClickById = mapOf(
+                WA_SEARCH to searchResults("Подарок для Елены", "Елена Петровна"),
+                WA_ENTRY to chatScreen("Елена Петровна"),
+            ),
+            onClickByText = mapOf(
+                "Подарок для Елены" to chatScreen("Подарок для Елены"),
+                "Елена Петровна" to chatScreen("Елена Петровна"),
+            ),
+        )
+
+        val result = runnerFor(driver).run(
+            Skills.whatsappSend("Елене", "Буду в 8", "елен", chosen = "Елена Петровна"),
+        )
+
+        assertTrue("ожидалось выполнение, получено: " + result, result is SkillResult.Finished)
+        assertTrue(driver.actions.any { it == "click:Елена Петровна" })
+        assertTrue(driver.actions.none { it == "click:Подарок для Елены" })
+        assertTrue(driver.typed.contains(WA_ENTRY to "Буду в 8"))
+    }
+
+    @Test
+    fun noMatchingChatFailsWithoutSending() = runBlocking {
+        val driver = ScriptedDriver(
+            start = chatList(),
+            onOpenApp = mapOf(WA to chatList()),
+            onClickById = mapOf(
+                WA_SEARCH to searchResults("Мама"),
+                WA_ENTRY to chatScreen("Мама"),
+            ),
+        )
+
+        val result = runnerFor(driver).run(Skills.whatsappSend("Елене", "Буду в 8", "елен"))
+
+        assertTrue("ожидался отказ, получено: " + result, result is SkillResult.Failed)
+        val failed = result as SkillResult.Failed
+        assertTrue(failed.reason.contains("не нашёл чат"))
+        assertTrue(failed.step.contains("Елене"))
+        assertTrue(driver.actions.none { it == "click:Мама" })
+        assertTrue(driver.typed.none { it.first == WA_ENTRY })
+    }
+
+    @Test
+    fun chatNamesMatchExactlyNotByPiece() {
+        assertTrue(ChatNames.exact("Елена", "елен"))
+        assertTrue(ChatNames.exact("Елена", "Елена"))
+        assertFalse(ChatNames.exact("Подарок для Елены", "елен"))
+        assertTrue(ChatNames.partial("Подарок для Елены", "елен"))
+        assertTrue(ChatNames.exact("Мама Валя", "мама вал"))
+        assertFalse(ChatNames.exact("Мама Валя 2", "мама вал"))
+    }
 }
 
 class SettingsSkillsTest {
