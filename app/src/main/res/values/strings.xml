@@ -5,6 +5,6 @@
     <string name="widget_label">Джарвис — микрофон</string>
     <string name="widget_description">Голосовая команда агенту без запуска приложения</string>
     <string name="widget_mic_content_description">Джарвис: голосовая команда</string>
-    <string name="widget_mic_unavailable">Микрофон недоступен. Открой «Джарвис» и разреши доступ к микрофону.</string>
-    <string name="widget_stt_unavailable">Распознавание речи недоступно на этом телефоне. Открой «Джарвис» и проверь настройки.</string>
+    <string name="widget_mic_unavailable">Микрофон недоступен. Открой «Джарвис» и разреши микрофон.</string>
+    <string name="widget_stt_unavailable">Нет распознавания речи. Открой «Джарвис» и проверь настройки.</string>
 </resources>
