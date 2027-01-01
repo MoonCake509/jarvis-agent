@@ -97,7 +97,7 @@ class MicWidgetContractTest {
         }
         assertNotNull("Прозрачная capture activity должна быть объявлена", activity)
         activity!!
-        assertEquals("false", activity.android("exported"))
+        assertEquals("true", activity.android("exported")) // Блок 18: intent-filter ASSIST требует exported=true
         assertEquals("true", activity.android("excludeFromRecents"))
         assertEquals("true", activity.android("noHistory"))
         assertEquals("singleTop", activity.android("launchMode"))
