@@ -18,7 +18,7 @@ val keystoreProperties = Properties().apply {
 val releaseStoreFile = keystoreProperties.getProperty("storeFile")?.let { file(it) }
 val hasReleaseKeystore = releaseStoreFile?.exists() == true
 val allowDebugReleaseSigning = providers.gradleProperty("jarvis.allowDebugReleaseSigning").isPresent
-val minifyRelease = providers.gradleProperty("jarvis.minify").map { it.toBoolean() }.getOrElse(false)
+val minifyRelease = providers.gradleProperty("jarvis.minify").map { it.toBoolean() }.getOrElse(true)
 
 android {
     namespace = "net.jarvis.agent"
@@ -30,6 +30,11 @@ android {
         targetSdk = 35
         versionCode = 15
         versionName = "1.0.8"
+
+        ndk {
+            // TDLib и TinyASR есть только под 64-битные ABI: arm64-v8a (телефон) и x86_64 (эмулятор).
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
 
     signingConfigs {
@@ -45,10 +50,11 @@ android {
 
     buildTypes {
         release {
-            // R8 включается только по -Pjarvis.minify=true: без проверки на устройстве
-            // минификация не проверена (ADR-072).
+            // R8 включён по умолчанию (блок 18, пункт 5): правила в proguard-rules.pro.
+            // Отключить минификацию можно флагом -Pjarvis.minify=false.
             isMinifyEnabled = minifyRelease
             isShrinkResources = minifyRelease
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
