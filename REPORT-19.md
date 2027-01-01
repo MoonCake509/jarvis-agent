@@ -18,6 +18,7 @@
 - **ADR-105 (репозиторий).** APK убраны из HEAD, публикуются ассетами GitHub Releases; `LICENSE` — MIT.
 - **ADR-106 (CI).** `.github/workflows/ci.yml`: `gradle test`, `:app:lint`, серверный `pytest`; instrumented — только `workflow_dispatch`.
 - **ADR-107 (lint).** Плитка на Android 11–13 запускает захват обычным `startActivity`; в манифест добавлены необязательные `uses-feature` для камеры и телефонии.
+- **ADR-108 (сеть и возможности, дополнение к брифу).** Релизная `network_security_config`: `base-config cleartextTrafficPermitted="false"` и `domain-config` с `localhost`, `127.0.0.1`, `local`, `lan`, `home.arpa`; отладочная — `true`. `NetworkAddress` остаётся вторым слоем. В манифест добавлены необязательные `uses-feature`: микрофон, геолокация, GPS, Wi-Fi, сенсорный экран.
 
 ## 3. Проверка на эмуляторе
 
@@ -41,10 +42,13 @@
 
 | Проверка | Результат |
 | --- | --- |
-| `gradle test :app:lint :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease` | BUILD SUCCESSFUL in 4m 52s, 1206 задач; 248 XML-файлов, 4710 прогонов, 0 падений / 0 ошибок / 0 пропусков; lint — 0 ошибок, 48 предупреждений |
+| `gradle test :app:lint :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease` | BUILD SUCCESSFUL, 1206 задач; 248 XML-файлов, 4714 прогонов, 0 падений / 0 ошибок / 0 пропусков; lint — 0 ошибок, 48 предупреждений; предупреждений компилятора нет |
+| Пересборка после правки отступа в манифесте | BUILD SUCCESSFUL in 41s, 1206 задач (18 выполнено, 1188 без изменений); APK не изменился — тот же размер и тот же SHA-256; unit-тесты не перезапускались, их входные данные не менялись |
 | `:app:assembleDebugAndroidTest` после последней правки теста | BUILD SUCCESSFUL in 33s; правка затронула только `app/src/androidTest/.../DbWipeRegressionTest.kt` (добавлен `@Suppress("DEPRECATION")` с причиной в ADR-102), исходники `main` не менялись |
-| APK | `releases/jarvis-1.1.1.apk`, 67 908 874 байта, SHA-256 `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8`; исходников `main` новее APK нет |
-| `aapt2 dump badging` | `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35 |
+| APK | `releases/jarvis-1.1.1.apk`, 67 909 170 байт, SHA-256 `DA3A7BF04A8F15C9D04F29209CB77550B6F0C428A899E0C29730A32697F74AA7`; исходников `main` новее APK нет |
+| `aapt2 dump badging` | `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35; `uses-feature-not-required` для camera, camera.flash, location, location.gps, microphone, telephony, touchscreen.faketouch, wifi |
+| `aapt2 dump xmltree` | релизный APK: `base-config cleartextTrafficPermitted=false`, `domain-config` с `localhost`, `127.0.0.1`, `local`, `lan`, `home.arpa`; отладочный APK: `cleartextTrafficPermitted=true` |
+| Дымовая проверка опубликованного APK | чистая установка на эмулятор, `MainActivity` запущена (процесс жив, окно в фокусе), база создана и зашифрована (заголовок `3c 4e 70 03 …`), падений `AndroidRuntime` нет. Проверка «обновление поверх 1.1.0» делалась на первой сборке 1.1.1 — код базы тот же |
 | `apksigner verify --print-certs` | код 0, CN=Jarvis Release; SHA-256 сертификата `c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae` — тот же ключ |
 | Серверный `pytest` (полный) | 420 тестов, 0 падений / 0 ошибок / 0 пропусков, 23 мин 11 с (1391,04 с); одно предупреждение — устаревший `httpx` в `starlette.testclient` |
 
@@ -55,11 +59,11 @@
 - `app/build.gradle.kts`: versionCode 17, versionName 1.1.1.
 - `releases/jarvis-1.1.1.apk` и `releases/jarvis-1.1.1.sha256` — APK лежит на сервере сборки и в локальной копии `releases/` (в git не хранится, игнорируется).
 - Все `releases/*.apk` убраны из HEAD (`git rm --cached`), история не переписывалась; sha256 и заметки остались в репозитории.
-- GitHub Releases: созданы два релиза. `v1.1.1` — https://github.com/MoonCake509/jarvis-agent/releases/tag/v1.1.1, ассет `jarvis-1.1.1.apk` (67 908 874 байта). `browser_download_url` отдаёт `200`, длина 67 908 874 байта, sha256 скачанного файла `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8` — совпадает с релизным. `v1.1.0` — https://github.com/MoonCake509/jarvis-agent/releases/tag/v1.1.0, без ассетов, с предупреждением об отзыве; создан раньше 1.1.1, чтобы последним релизом оставался 1.1.1.
+- GitHub Releases: созданы два релиза. `v1.1.1` — https://github.com/MoonCake509/jarvis-agent/releases/tag/v1.1.1, ассет `jarvis-1.1.1.apk`. После дополнения к брифу ассет заменён, тело релиза обновлено: 67 909 170 байт, `browser_download_url` отдаёт `200`, длина 67 909 170 байт, sha256 скачанного файла `DA3A7BF04A8F15C9D04F29209CB77550B6F0C428A899E0C29730A32697F74AA7` — совпадает с релизным. `v1.1.0` — https://github.com/MoonCake509/jarvis-agent/releases/tag/v1.1.0, без ассетов, с предупреждением об отзыве; создан раньше 1.1.1, чтобы последним релизом оставался 1.1.1.
 - Отзыв 1.1.0: в `releases/RELEASE-NOTES.md` раздел 1.1.0 помечен «ОТОЗВАНА» с предупреждением, в `docs/USER-GUIDE.md` и `docs/SECURITY.md` добавлены предупреждения. APK 1.1.0 из HEAD убран и в GitHub Releases не публикуется. Удалить APK 1.1.0 из чата невозможно — его нужно игнорировать.
-- Тег `v1.1.1`, пуш в `main`.
+- Тег `v1.1.1` переставлен на новый релизный коммит `de43814`, пуш в `main`.
 
-Про пуш: бриф просил `master:main --tags`. Локальная ветка `master` в этом репозитории закреплена за другим worktree (`C:/Users/lavy/jarvis-work/github-clone`) и указывает на старый коммит `10a792e`, поэтому работа велась в ветке `block19` и пуш выполнен как `block19:main --tags` — на GitHub результат тот же: `main` указывает на релизный коммит, тег `v1.1.1` на нём же.
+Про пуш: бриф просил `master:main --tags`. Локальная ветка `master` в этом репозитории закреплена за другим worktree (`C:/Users/lavy/jarvis-work/github-clone`) и указывает на старый коммит `10a792e`, поэтому работа велась в ветке `block19` и пуш выполнен как `block19:main --tags` — на GitHub результат тот же: `main` указывает на релизный коммит, тег `v1.1.1` на нём же. Тег обновлён принудительно (`+refs/tags/v1.1.1`): он уже указывал на первый релизный коммит `82c49a1`.
 
 ## 6. Что не сделано и не проверено
 
@@ -68,6 +72,7 @@
 - **Instrumented-тесты в CI не поднимаются** — помечены `workflow_dispatch`; обязательный прогон — на эмуляторе сервера сборки.
 - **Счётчики попыток входа живут в памяти процесса** — после перезапуска сервера сбрасываются; за обратным прокси адрес берётся из `request.client`, а не из `X-Forwarded-For`.
 - **48 предупреждений lint не разобраны.**
+- **Релизная сборка блокирует `http://` к приватным IP и коротким именам без точки** (ADR-108): платформенная политика их не разрешает, а `NetworkAddress` такие адреса по-прежнему принимает — настройки сохранят адрес, который работать не будет. Нужен `https://` или домашнее имя.
 - **Полный серверный pytest шёл медленно**: на сервере сборки параллельно работали четыре чужих прогона pytest аудитора, CPU был занят на 55–75 %. Процессы аудитора не трогались.
 - **Перенос APK с сервера**: `scp` на сервере сборки не поддерживается, файл перенесён по частям через SSH; sha256 совпал с серверным.
 - **Старые APK остались в истории коммитов** — история не переписывалась, поэтому клон по-прежнему содержит их в прошлых коммитах.
@@ -89,8 +94,8 @@
 ## 9. Состояние удалённого репозитория
 
 ```
-82c49a18ac0d5b804bcb8617ba1a30aaeb9bf231	HEAD
-82c49a18ac0d5b804bcb8617ba1a30aaeb9bf231	refs/heads/main
+de438147733580e17f1b4ab94370b05bceab0604	HEAD
+de438147733580e17f1b4ab94370b05bceab0604	refs/heads/main
 c351d3d4636a95a12fbbd6d381a41133ddf09ffc	refs/tags/v1.0.0
 10a792eed13d8bda55d76f2477f883567917dd1c	refs/tags/v1.0.0^{}
 43e33c17bd526860b9e0cdda90d4237f9a3e20bb	refs/tags/v1.0.1
@@ -111,8 +116,23 @@ f526d30770f35f166ea0b9ab3e022bf4114cfd17	refs/tags/v1.0.7
 4ff2ca3ca75a7a4b147b2a2eed67934832bce31b	refs/tags/v1.0.8^{}
 d2f056f75710d99579bcb3bc7cb2fccdaa395587	refs/tags/v1.1.0
 f21f09f58e1166613fa4711bae47760be757b9c6	refs/tags/v1.1.0^{}
-b9a2331a09ef68af346d2526187cba1c84878c2a	refs/tags/v1.1.1
-82c49a18ac0d5b804bcb8617ba1a30aaeb9bf231	refs/tags/v1.1.1^{}
+6b200f8c593295c6a2897fa907e7ce325da58665	refs/tags/v1.1.1
+de438147733580e17f1b4ab94370b05bceab0604	refs/tags/v1.1.1^{}
 ```
 
-Вывод снят сразу после пуша релизного коммита и тега `v1.1.1`. Этот отчёт добавлен отдельным коммитом после, поэтому `main` ушёл на один коммит вперёд относительно вывода выше; тег `v1.1.1` остаётся на релизном коммите `82c49a1`.
+Вывод снят после пуша релизных коммитов и переставленного тега `v1.1.1`: тег указывает на `de43814`. Этот отчёт добавлен отдельным коммитом после, поэтому `main` уйдёт на один коммит вперёд относительно вывода выше.
+
+## 10. Дополнение к брифу 19: находки независимого аудита 1.0.8
+
+Дополнение пришло после первой публикации 1.1.1 и включено в тот же выпуск: тег `v1.1.1` переставлен на новый релизный коммит, ассет в GitHub Releases заменён, тело релиза обновлено.
+
+| Пункт дополнения | Что сделано |
+| --- | --- |
+| 1. `network_security_config.xml` | Релизная конфигурация: `base-config cleartextTrafficPermitted="false"` + `domain-config` с `localhost`, `127.0.0.1`, `local`, `lan`, `home.arpa` (все с `includeSubdomains="true"`). Отладочная `app/src/debug/res/xml/network_security_config.xml`: `base-config` с `true`. `NetworkAddress` не менялся — второй слой. В релизном APK проверено `aapt2 dump xmltree`: `cleartextTrafficPermitted=false` в `base-config` |
+| 2. `uses-feature` | В манифест добавлены `required="false"` для `android.hardware.microphone`, `android.hardware.location`, `android.hardware.location.gps`, `android.hardware.wifi`, `android.hardware.touchscreen.faketouch`; камера, телефония и вспышка уже были необязательными. `aapt2 dump badging` показывает `uses-feature-not-required` для всех восьми |
+| 3. `server/.venv` — cryptography | Проверено: `cryptography 51.0.1` уже установлен в `R:\jarvis-agent\server\.venv`, в `requirements.txt` запись `cryptography>=42.0`. Переустановка не требовалась |
+| 4. `test_run_evening_and_report` | Тест проходит: полный прогон серверного `pytest` — 420 тестов, 0 падений. Зависимость от даты устранена в этом же блоке (ADR-104) |
+| 5. Запись в отчёт | Аудит нашёл 3 FAIL + 4 BLOCKED; BLOCKED (сценарии на устройстве) — потому что эмулятор был занят |
+| 6. Уборка за аудитом | Удалены `R:\jarvis-audit-v108` (18 039 файлов, 447 МБ), `R:\jarvis-audit-srv-v108` (117 файлов, 1,7 МБ), `R:\Android\avd-audit` (30 файлов, 3,76 ГБ, AVD `jarvis-audit`). `R:\jarvis-audit-sonnet` не существовал. `C:\Users\user\audit-sonnet` не трогался. Перед удалением проверено: процессов, ссылающихся на эти пути, нет; работает только эмулятор `-avd jarvis` (его AVD — `R:\Android\avd`). Освобождено около 3,9 ГБ на `R:` |
+
+Дополнительно: контрактный тест `AddressPolicyContractTest` переписан под новую политику (3 теста вместо одного); добавлен `.gitattributes` с правилом `releases/*.sha256 text eol=lf`, чтобы файл контрольной суммы оставался с LF после клона на Windows.
