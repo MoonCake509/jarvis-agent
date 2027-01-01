@@ -56,6 +56,7 @@ fun SettingsScreen(
     onSttEngineChange: (String) -> Unit,
     onDownloadTinyAsr: () -> Unit,
     onOpenTelegram: () -> Unit,
+    onRequestHealth: () -> Unit,
     tinyAsrProgress: String = "",
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
@@ -195,6 +196,20 @@ fun SettingsScreen(
                 Hint(
                     "Ключи api_id и api_hash лежат в настройках телефона и в APK не попадают. " +
                         "Сеанс и база TDLib — в приватной папке приложения.",
+                )
+            }
+
+            item { SectionTitle("Health Connect") }
+            item { Hint(state.healthStatus) }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(text = "Разрешить Health Connect", onClick = onRequestHealth)
+                }
+            }
+            item {
+                Hint(
+                    "Читаю шаги, калории, сон и пульс только с телефона. Без Health Connect " +
+                        "и без разрешений команды здоровья отвечают честным отказом.",
                 )
             }
 

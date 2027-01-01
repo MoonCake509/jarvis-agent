@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import net.jarvis.agent.assistant.AndroidAssistantRoleStatus
 import net.jarvis.agent.assistant.AssistantController
@@ -48,6 +49,9 @@ import net.jarvis.agent.di.registerStage4
 import net.jarvis.agent.di.registerCleanup
 import net.jarvis.agent.di.registerStage5
 import net.jarvis.agent.export.SafExportSink
+import net.jarvis.agent.health.HealthConnectSource
+import net.jarvis.agent.health.HealthSummary
+import net.jarvis.agent.health.registerHealth
 import net.jarvis.agent.log.LogcatSink
 import net.jarvis.agent.nlu.Nlu
 import net.jarvis.agent.proactive.AndroidProactiveNotifier
@@ -247,6 +251,10 @@ class AppContainer(context: Context) {
     val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
     val exportSink = EncryptingExportSink(SafExportSink(appContext, settings), AesGcmExportCipher(dbKey))
 
+    /** Данные здоровья из Health Connect (блок 18, пункт 6). */
+    val health = HealthConnectSource(appContext)
+    private val healthScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val capture = AccessibilityScreenCapture(appContext)
     /** Сеанс Telegram: библиотека стартует, когда в настройках есть ключи (блок 18, пункт 3). */
     val telegram = TelegramGateway(appContext, settings)
@@ -369,6 +377,8 @@ class AppContainer(context: Context) {
         ),
     )
 
+    private val healthRegistered = registerHealth(registry, health)
+
     val proactive = ProactiveRunner(
         registry = registry,
         settings = settings,
@@ -407,6 +417,7 @@ class AppContainer(context: Context) {
         databaseSecurity,
         tinyAsrStatus = { tinyAsr.status() },
         telegramStatusText = { telegram.summary() },
+        healthStatusText = { HealthSummary.statusText(health.cachedStatus()) },
     )
 
     val controller = AssistantController(
@@ -444,6 +455,11 @@ class AppContainer(context: Context) {
         }
     }
 
+    /** Обновить статус Health Connect для экрана настроек: разрешения читаются асинхронно. */
+    suspend fun refreshHealthStatus() {
+        health.refresh()
+    }
+
     init {
         cancelHub.bind(controller::stopVoice, controller::isIdle)
         cancelHub.bindSkill { skillControl.cancel() }
@@ -474,6 +490,7 @@ class AppContainer(context: Context) {
         )
         applySyncSchedule()
         proactiveQueue.enqueue(ProactivePlanner.WORK_NAME, ProactivePlanner.INTERVAL_MINUTES, UpdatePolicy.KEEP)
+        healthScope.launch { health.refresh() }
     }
 
     private fun deviceState(context: Context, control: AndroidCallControl): DeviceState = DeviceState(

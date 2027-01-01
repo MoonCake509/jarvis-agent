@@ -50,6 +50,8 @@ data class SettingsUiState(
     val tinyAsrStatus: String = "",
     /** Telegram: подключён ли сеанс и что делать дальше (блок 18, пункт 3). */
     val telegramStatus: String = "",
+    /** Health Connect: установлен ли и выданы ли разрешения (блок 18, пункт 6). */
+    val healthStatus: String = "",
 )
 
 /**
@@ -84,6 +86,8 @@ class SettingsController(
     private val tinyAsrStatus: () -> String = { "" },
     /** Статус сеанса Telegram; библиотеку не запускает. */
     private val telegramStatusText: () -> String = { "" },
+    /** Статус Health Connect: по последним известным разрешениям. */
+    private val healthStatusText: () -> String = { "" },
 ) {
 
     private var lastLlmError: String = ""
@@ -145,6 +149,7 @@ class SettingsController(
             sttEngine = saved.sttEngine,
             tinyAsrStatus = tinyAsrStatus(),
             telegramStatus = telegramStatusText(),
+            healthStatus = healthStatusText(),
         )
     }
 

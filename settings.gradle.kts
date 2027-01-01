@@ -29,6 +29,9 @@ include(":llm")
 include(":server-api")
 include(":tools-server")
 
+// Блок 18, пункт 6: данные здоровья из Health Connect
+include(":health")
+
 // Этап 5: умный дом (spec §7) и синхронизация
 include(":tools-home")
 include(":sync")

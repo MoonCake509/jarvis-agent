@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.health.connect.client.PermissionController
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,6 +31,7 @@ import net.jarvis.agent.debug.DebugActions
 import net.jarvis.agent.debug.DebugEntry
 import net.jarvis.agent.debug.DebugExtras
 import net.jarvis.agent.settings.SettingsController
+import net.jarvis.agent.health.HealthConnectSource
 import net.jarvis.agent.telegram.TelegramAuthStep
 import net.jarvis.agent.telegram.TelegramGateway
 import net.jarvis.agent.tools.a11y.android.ProjectionHub
@@ -132,6 +134,15 @@ class MainActivity : ComponentActivity() {
             ) { settingsVersion += 1 }
 
             val scope = rememberCoroutineScope()
+
+            val healthPermissions = rememberLauncherForActivityResult(
+                PermissionController.createRequestPermissionResultContract(),
+            ) {
+                scope.launch {
+                    container.refreshHealthStatus()
+                    settingsVersion += 1
+                }
+            }
             val tinyAsrProgress by container.tinyAsrProgress.collectAsState()
 
             val openScreen by container.screens.screen.collectAsState()
@@ -167,6 +178,14 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 telegram = container.telegram,
+                onRequestHealth = {
+                    if (container.health.installed()) {
+                        runCatching { healthPermissions.launch(HealthConnectSource.PERMISSIONS) }
+                    } else {
+                        JarvisLog.i("health", "Health Connect не установлен: запрос разрешений не отправлен")
+                        settingsVersion += 1
+                    }
+                },
             )
         }
         handleDebugIntent(intent)
@@ -302,6 +321,7 @@ fun JarvisRoot(
     onSttEngineChange: (String) -> Unit,
     onDownloadTinyAsr: () -> Unit,
     telegram: TelegramGateway,
+    onRequestHealth: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
@@ -407,6 +427,7 @@ fun JarvisRoot(
             onDownloadTinyAsr = onDownloadTinyAsr,
             tinyAsrProgress = tinyAsrProgress,
             onOpenTelegram = { telegramOpen = true },
+            onRequestHealth = onRequestHealth,
         )
         else -> MainScreen(
             state = state,

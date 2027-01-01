@@ -103,6 +103,7 @@ dependencies {
     implementation(project(":tools-system"))
     implementation(project(":tools-a11y"))
     implementation(project(":telegram"))
+    implementation(project(":health"))
     implementation(project(":llm"))
     implementation(project(":server-api"))
     implementation(project(":tools-server"))
