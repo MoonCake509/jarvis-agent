@@ -38,6 +38,6 @@ __pycache__/
 *.db
 server/data/
 
-# Релизные артефакты лежат в репозитории, остальные APK — нет
-!releases/*.apk
+# APK лежат в GitHub Releases (блок 19), в git их нет; sha256 и заметки — в репозитории
+releases/*.apk
 !releases/*.sha256

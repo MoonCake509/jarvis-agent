@@ -1,4 +1,55 @@
-# Джарвис 1.1.0
+# Джарвис 1.1.1
+
+Дата сборки: 1 января 2027. Пакет `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35.
+
+| Что | Значение |
+| --- | --- |
+| Файл | ассет `jarvis-1.1.1.apk` релиза `v1.1.1` в GitHub Releases; в git APK не хранится |
+| Размер | 67 908 874 байта |
+| SHA-256 | `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8` |
+| Подпись | тот же ключ релиза: CN=Jarvis Release, OU=Owner, O=Jarvis, C=RU |
+| SHA-256 сертификата | `c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae` |
+
+Ключ подписи тот же, что у 1.0.0–1.1.0: приложение обновляется поверх старого без потери данных.
+
+## Причина выпуска
+
+Блок 19 — критическое исправление. Версия 1.1.0 стирала зашифрованную базу пользователя: три фоновых приёмника (срабатывание будильника, кнопка в уведомлении, восстановление после перезагрузки) открывали `jarvis.db` без ключа, Android считал файл повреждённым и создавал пустую базу. 1.1.1 это исправляет, 1.1.0 отозвана.
+
+## Что изменилось
+
+- База (ADR-100, ADR-101): одноаргументный `JarvisDatabase.build(context)` удалён; `build(context, passphrase)` при `passphrase == null` и зашифрованном файле бросает `encrypted db opened without key`; все три приёмника открывают базу только через `EncryptedDatabaseOpener.openExisting`; без ключа база не открывается и не создаётся — расписание решается по копии в device-protected хранилище; `KeystoreDbKey.load` только читает ключ, `loadOrCreate` удалён; ключ проверяется пробой SQLCipher с обработчиком повреждения, который не удаляет файл; `fallbackToDestructiveMigration` не используется.
+- Тесты-стражи (ADR-102): `EncryptedDbGuardTest` (7 тестов, JVM) и `DbWipeRegressionTest` (6 тестов, androidTest) — на коде 1.1.0 они падали бы.
+- Lint (ADR-107): четыре ошибки исправлены, `:app:lint` проходит. Плитка на Android 11–13 больше не вызывает `startActivityAndCollapse(Intent)`, который при `targetSdk 35` бросает `UnsupportedOperationException`.
+- Сервер (ADR-103, ADR-104): вход в веб-клиент ограничен — 10 неудачных попыток за 5 минут с одного адреса, дальше `429` с `Retry-After`; cookie сессии с `HttpOnly`, `SameSite=Lax`, `Secure` при https; ключ бэкапа выводится через PBKDF2-HMAC-SHA256 (соль 16 байт, 210 000 итераций), формат v3, копии v1 и v2 читаются. Тест `test_run_evening_and_report` больше не зависит от даты запуска.
+- Репозиторий (ADR-105): APK убраны из HEAD и публикуются ассетами GitHub Releases; добавлен `LICENSE` (MIT).
+- CI (ADR-106): `.github/workflows/ci.yml` — `gradle test`, `:app:lint`, серверный `pytest`; instrumented-тесты только по `workflow_dispatch`.
+
+## Что проверить на устройстве
+
+1. Установить поверх 1.0.8 или 1.1.0: `adb install -r jarvis-1.1.1.apk`. Данные и шифрование базы сохраняются.
+2. Поставить будильник и дождаться срабатывания: звонок, кнопка «Отключить» в уведомлении — данные на месте.
+3. Перезагрузить телефон: будильники восстанавливаются, база цела.
+4. Нажать «Выполнено» в уведомлении о напоминании: база цела.
+5. Таймер: база цела.
+
+## Чем проверено
+
+| Проверка | Результат |
+| --- | --- |
+| Серверный `pytest` (полный прогон) | 420 тестов, 0 падений / 0 ошибок / 0 пропусков, 23 мин 11 с (1391 с); одно предупреждение — устаревший `httpx` в `starlette.testclient` |
+| `gradle test`, `:app:lint`, сборки debug/androidTest/release | BUILD SUCCESSFUL за 4 мин 52 с, 1206 задач; 248 XML-файлов, 4710 прогонов, 0 падений / 0 ошибок / 0 пропусков; lint — 0 ошибок, 48 предупреждений |
+| APK | `releases/jarvis-1.1.1.apk`, 67 908 874 байта, SHA-256 `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8`; `releases/jarvis-1.1.1.sha256` — 83 байта, формат sha256sum (верхний регистр, два пробела, имя, LF), без BOM |
+| `aapt2 dump badging` | `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35 |
+| `apksigner verify --print-certs` | код 0, CN=Jarvis Release, OU=Owner, O=Jarvis, C=RU; SHA-256 сертификата `c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae` — тот же ключ, что у 1.0.0–1.1.0 |
+| Эмулятор `emulator-5554` (Android 13), релизный APK | `adb install -r` 1.1.1 поверх 1.1.0: база осталась зашифрованной, падений `AndroidRuntime` нет |
+| Эмулятор, debug 1.1.1 + androidTest | шесть тестов `DbWipeRegressionTest` — OK; заголовок `jarvis.db` не `SQLite format 3` после срабатывания будильника, кнопки в уведомлении, таймера, напоминания и `BOOT_COMPLETED` |
+| Эмулятор, кнопка «Отключить» | служба звонка запущена через `am start-foreground-service`, кнопка отправлена через `am broadcast` — служба остановлена, база зашифрована |
+| Не проверено | живой голос с микрофона; этап 0 на телефоне (чек-лист в REPORT-19); сам workflow CI в GitHub Actions не запускался |
+
+# Джарвис 1.1.0 — ОТОЗВАНА
+
+> **1.1.0 отозвана: эта версия стирает зашифрованную базу пользователя. Не устанавливайте её и не обновляйтесь на неё — ставьте 1.1.1.** APK 1.1.0 из репозитория и из GitHub Releases не распространяется.
 
 Дата сборки: 1 января 2027. Пакет `net.jarvis.agent`, versionCode 16, versionName 1.1.0, minSdk 30, targetSdk 35.
 

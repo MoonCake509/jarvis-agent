@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android — тесты и lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # NDK и CMake нужны модулю voice: нативная библиотека TinyASR собирается CMake (ADR-096).
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platforms;android-35
+            build-tools;35.0.0
+            platform-tools
+            ndk;30.0.16248370
+            cmake;3.22.1
+
+      # Wrapper в проекте нет (ADR-003): Gradle ставится в CI явно, кэш — его же.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: JVM-тесты
+        run: gradle test --console=plain
+
+      - name: Lint
+        run: gradle :app:lint --console=plain
+
+      - name: Отчёт lint
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
+
+  server:
+    name: Сервер — pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: Зависимости
+        working-directory: server
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: pytest
+        working-directory: server
+        run: python -m pytest -p no:cacheprovider
+
+  # Instrumented-тесты: сценарий «будильник не стирает зашифрованную базу».
+  # На каждый push не запускаются — эмулятор поднимается долго; обязательный
+  # прогон — на сервере сборки, здесь — по ручному запуску (workflow_dispatch).
+  instrumented:
+    name: Android — instrumented-тесты на эмуляторе
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platforms;android-35
+            build-tools;35.0.0
+            platform-tools
+            ndk;30.0.16248370
+            cmake;3.22.1
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Эмулятор и тесты
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: gradle :app:connectedDebugAndroidTest --console=plain
