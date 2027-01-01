@@ -22,7 +22,15 @@ from .health import build_summary as health_summary
 from .tasks import task_to_dict
 from .tracker import METRIC_KINDS, metric_to_dict
 from .utils import parse_date
-from .web_auth import SESSION_COOKIE, create_session, drop_session, has_valid_session
+from .web_auth import (
+    SESSION_COOKIE,
+    create_session,
+    drop_session,
+    has_valid_session,
+    login_retry_after,
+    register_failed_login,
+    reset_login_attempts,
+)
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -42,14 +50,14 @@ def _page(name: str) -> HTMLResponse:
     return HTMLResponse(path.read_text(encoding="utf-8"))
 
 
-def _login_page_with_error(message: str) -> HTMLResponse:
+def _login_page_with_error(message: str, status_code: int = 401) -> HTMLResponse:
     path = WEB_DIR / "login.html"
     if not path.exists():
         raise not_found("Страница веб-клиента не найдена")
     html = path.read_text(encoding="utf-8")
     marker = '<div id="login-error" class="error" hidden></div>'
     html = html.replace(marker, f'<div id="login-error" class="error">{message}</div>')
-    return HTMLResponse(html, status_code=401)
+    return HTMLResponse(html, status_code=status_code)
 
 
 @pages_router.get("/web")
@@ -86,16 +94,33 @@ async def web_login(request: Request, settings=Depends(get_settings)):
         form = parse_qs(raw.decode("utf-8", errors="replace"))
         token = (form.get("token") or [None])[0]
     value = str(token).strip() if token is not None else ""
+    retry_after = login_retry_after(request)
+    if retry_after > 0:
+        message = "Слишком много попыток входа. Повторите позже."
+        if is_json:
+            resp429: Response = JSONResponse(
+                status_code=429, content=error_body("too_many_requests", message)
+            )
+        else:
+            resp429 = _login_page_with_error(message, status_code=429)
+        resp429.headers["Retry-After"] = str(retry_after)
+        return resp429
     if not value or not constant_time_equal(value, settings.token):
+        register_failed_login(request)
         if is_json:
             return JSONResponse(status_code=401, content=error_body("unauthorized", "Неверный токен"))
         return _login_page_with_error("Неверный токен")
+    reset_login_attempts(request)
     sid = create_session(request)
     if is_json:
         resp: Response = JSONResponse({"ok": True})
     else:
         resp = RedirectResponse("/web/", status_code=303)
-    resp.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="lax", path="/")
+    # Secure ставится только при https: по http браузер отбросил бы cookie.
+    secure = request.url.scheme == "https"
+    resp.set_cookie(
+        SESSION_COOKIE, sid, httponly=True, samesite="lax", secure=secure, path="/"
+    )
     return resp
 
 

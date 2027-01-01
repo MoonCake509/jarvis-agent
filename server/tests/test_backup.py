@@ -3,9 +3,13 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import zipfile
 
 from conftest import API, make_client
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from jarvis_server.schema import DATA_TABLES
 
 
@@ -278,12 +282,44 @@ def _legacy_v1_archive(inner_zip, key):
     return buf.getvalue()
 
 
-def _tamper_v2_payload(archive, key, tamper):
+def _derive_v3(key, salt, iterations):
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iterations)
+    return kdf.derive(key.encode("utf-8"))
+
+
+def _legacy_v2_archive(inner_zip, key):
+    """Копия в формате 2: ключ — один SHA-256, HMAC — от исходного ключа."""
+    nonce = os.urandom(12)
+    aes_key = hashlib.sha256(b"jarvis-backup:v2:aes-256-gcm:" + key.encode("utf-8")).digest()
+    payload = AESGCM(aes_key).encrypt(nonce, inner_zip, b"jarvis-backup:v2:aes-256-gcm:" + nonce)
+    manifest = {
+        "version": 2,
+        "created_at": "2026-12-30T10:00:00",
+        "encrypted": True,
+        "cipher": "aes-256-gcm",
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "hmac": hmac.new(key.encode("utf-8"), nonce + payload, hashlib.sha256).hexdigest(),
+        "files": [
+            {"name": "payload.bin", "sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
+        ],
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("payload.bin", payload)
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+    return buf.getvalue()
+
+
+def _tamper_payload(archive, key, tamper):
     src = zipfile.ZipFile(io.BytesIO(archive))
     manifest = json.loads(src.read("manifest.json"))
     payload = tamper(src.read("payload.bin"))
     nonce = base64.b64decode(manifest["nonce"])
-    manifest["hmac"] = hmac.new(key.encode("utf-8"), nonce + payload, hashlib.sha256).hexdigest()
+    if manifest.get("version", 1) >= 3:
+        hmac_key = _derive_v3(key, base64.b64decode(manifest["salt"]), manifest["kdf_iterations"])
+    else:
+        hmac_key = key.encode("utf-8")
+    manifest["hmac"] = hmac.new(hmac_key, nonce + payload, hashlib.sha256).hexdigest()
     manifest["files"][0]["sha256"] = hashlib.sha256(payload).hexdigest()
     manifest["files"][0]["size"] = len(payload)
     buf = io.BytesIO()
@@ -293,17 +329,53 @@ def _tamper_v2_payload(archive, key, tamper):
     return buf.getvalue()
 
 
-def test_encrypted_archive_declares_aes_gcm_v2(tmp_path):
+def test_encrypted_archive_declares_pbkdf2_v3(tmp_path):
     client, headers, _ = make_client(tmp_path, backup_key="top-secret-key")
     client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
     b = client.post(API + "/backup/export", headers=headers).json()
     archive = client.get(API + f"/backup/export/{b['id']}", headers=headers).content
     zf = zipfile.ZipFile(io.BytesIO(archive))
     manifest = json.loads(zf.read("manifest.json"))
-    assert manifest["version"] == 2
+    assert manifest["version"] == 3
     assert manifest["cipher"] == "aes-256-gcm"
+    assert manifest["kdf"] == "pbkdf2-hmac-sha256"
+    assert manifest["kdf_iterations"] >= 200_000
+    assert len(base64.b64decode(manifest["salt"])) == 16
     assert len(base64.b64decode(manifest["nonce"])) == 12
     assert len(manifest["hmac"]) == 64
+
+
+def test_same_password_gives_different_keys(tmp_path):
+    """Один пароль — разные ключи: соль случайна на каждую копию."""
+    key = "top-secret-key"
+    client, headers, _ = make_client(tmp_path, backup_key=key)
+    client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    client.post(API + "/backup/export", headers=headers)
+    m1 = json.loads(zipfile.ZipFile(io.BytesIO(client.get(API + "/backup/export/1", headers=headers).content)).read("manifest.json"))
+    m2 = json.loads(zipfile.ZipFile(io.BytesIO(client.get(API + "/backup/export/2", headers=headers).content)).read("manifest.json"))
+    assert m1["salt"] != m2["salt"]
+    k1 = _derive_v3(key, base64.b64decode(m1["salt"]), m1["kdf_iterations"])
+    k2 = _derive_v3(key, base64.b64decode(m2["salt"]), m2["kdf_iterations"])
+    assert k1 != k2
+    assert len(k1) == 32
+    assert m1["kdf_iterations"] >= 200_000
+
+
+def test_reads_legacy_v2_archive(tmp_path):
+    key = "legacy-v2-key"
+    plain_client, plain_headers, _ = make_client(tmp_path / "plain", backup_key=None)
+    plain_client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=plain_headers)
+    plain_client.post(API + "/backup/export", headers=plain_headers)
+    inner = plain_client.get(API + "/backup/export/1", headers=plain_headers).content
+    legacy = _legacy_v2_archive(inner, key)
+    client, headers, _ = make_client(tmp_path / "enc", backup_key=key)
+    r = client.post(API + "/backup/import", content=legacy, headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["verified"] is True
+    txs = client.get(API + "/finance/transactions", headers=headers).json()["items"]
+    assert len(txs) == 1
+    assert txs[0]["category"] == "еда"
 
 
 def test_encrypted_copies_of_same_content_differ(tmp_path):
@@ -330,7 +402,7 @@ def test_encrypted_gcm_detects_tampered_tag(tmp_path):
     archive = client.get(API + "/backup/export/1", headers=headers).content
     # Подменяем последний байт тега GCM и пересчитываем внешние sha256/hmac,
     # чтобы проверка дошла именно до тега GCM.
-    tampered = _tamper_v2_payload(archive, key, lambda p: p[:-1] + bytes([p[-1] ^ 0xFF]))
+    tampered = _tamper_payload(archive, key, lambda p: p[:-1] + bytes([p[-1] ^ 0xFF]))
     client.post(API + "/backup/import", content=tampered, headers=headers)
     r = client.post(API + "/backup/import", content=tampered, headers=headers)
     assert r.status_code == 422
@@ -344,7 +416,7 @@ def test_encrypted_gcm_detects_truncated_payload(tmp_path):
     client.post(API + "/finance/transactions", json={"amount": -100, "category": "еда"}, headers=headers)
     client.post(API + "/backup/export", headers=headers)
     archive = client.get(API + "/backup/export/1", headers=headers).content
-    truncated = _tamper_v2_payload(archive, key, lambda p: p[:-5])
+    truncated = _tamper_payload(archive, key, lambda p: p[:-5])
     r = client.post(API + "/backup/import", content=truncated, headers=headers)
     assert r.status_code == 422
     assert "GCM" in r.json()["error"]["message"]

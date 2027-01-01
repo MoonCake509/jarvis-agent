@@ -4,14 +4,17 @@
   * без ключа — обычный ZIP: файлы данных «<таблица>.json» и manifest.json
     с перечнем файлов (name, sha256, size);
   * с ключом (JARVIS_BACKUP_KEY) — внешний ZIP с manifest.json и payload.bin;
-    payload.bin — внутренний ZIP, зашифрованный AES-256-GCM (cipher
-    «aes-256-gcm», version 2): ключ выводится из JARVIS_BACKUP_KEY через
-    SHA-256 с доменным разделением, nonce (12 байт) случайный на каждую копию
-    и хранится в manifest.json (base64), AAD привязан к версии, шифру и nonce.
-    В manifest.json также лежат HMAC-SHA256(ключ, nonce || payload.bin) и
-    sha256(payload.bin). Читаются и старые копии version 1 (cipher
-    «xor-sha256-keystream», HMAC-SHA256(ключ, payload.bin)) — только для
-    распаковки, новые копии всегда пишутся в version 2.
+    payload.bin — внутренний ZIP, зашифрованный AES-256-GCM.
+
+Версии зашифрованного формата (блок 19):
+  * version 3 (новые копии) — ключ AES-256 выводится из JARVIS_BACKUP_KEY
+    через PBKDF2-HMAC-SHA256 со случайной солью (16 байт) и числом итераций
+    KDF_ITERATIONS; параметры лежат в manifest.json (kdf, kdf_iterations,
+    salt). HMAC-SHA256 считается производным ключом. Один и тот же пароль
+    даёт разные ключи на разных копиях, подбор пароля стоит итераций.
+  * version 2 — ключ выводился одним SHA-256 с доменным разделением; HMAC —
+    от исходного ключа. Читается, но больше не пишется.
+  * version 1 (cipher «xor-sha256-keystream») — читается только для распаковки.
 """
 
 import base64
@@ -25,7 +28,9 @@ import zipfile
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
@@ -37,11 +42,17 @@ from .utils import iso_dt
 
 router = APIRouter(prefix="/backup", tags=["backup"])
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
+PREVIOUS_FORMAT_VERSION = 2
 LEGACY_FORMAT_VERSION = 1
 CIPHER_AES_GCM = "aes-256-gcm"
 CIPHER_LEGACY_XOR = "xor-sha256-keystream"
 NONCE_SIZE = 12
+SALT_SIZE = 16
+KDF_PBKDF2 = "pbkdf2-hmac-sha256"
+KDF_ITERATIONS = 210_000
+KDF_ITERATIONS_MIN = 200_000
+KDF_ITERATIONS_MAX = 5_000_000
 
 
 def _xor_bytes(data: bytes, key: str) -> bytes:
@@ -66,11 +77,60 @@ def _gcm_aad(nonce: bytes) -> bytes:
     return b"jarvis-backup:v2:aes-256-gcm:" + nonce
 
 
-def _encrypt_payload_v2(inner: bytes, backup_key: str) -> tuple[bytes, bytes]:
-    """Шифрует внутренний ZIP как AES-256-GCM со случайным nonce. Возвращает (payload, nonce)."""
+def _derive_key_v3(backup_key: str, salt: bytes, iterations: int) -> bytes:
+    """32-байтовый ключ из пароля: PBKDF2-HMAC-SHA256 с солью (блок 19)."""
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
+    return kdf.derive(backup_key.encode("utf-8"))
+
+
+def _gcm_aad_v3(nonce: bytes) -> bytes:
+    return b"jarvis-backup:v3:aes-256-gcm:" + nonce
+
+
+def _encrypt_payload_v3(inner: bytes, backup_key: str) -> tuple[bytes, bytes, bytes, bytes]:
+    """Шифрует внутренний ZIP как AES-256-GCM. Возвращает (payload, nonce, salt, key)."""
+    salt = os.urandom(SALT_SIZE)
     nonce = os.urandom(NONCE_SIZE)
-    payload = AESGCM(_derive_gcm_key(backup_key)).encrypt(nonce, inner, _gcm_aad(nonce))
-    return payload, nonce
+    key = _derive_key_v3(backup_key, salt, KDF_ITERATIONS)
+    payload = AESGCM(key).encrypt(nonce, inner, _gcm_aad_v3(nonce))
+    return payload, nonce, salt, key
+
+
+def _decode_salt(value) -> bytes | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        salt = base64.b64decode(value.encode("ascii"), validate=True)
+    except (ValueError, UnicodeEncodeError):
+        return None
+    return salt if len(salt) == SALT_SIZE else None
+
+
+def _kdf_params(manifest: dict) -> tuple[bytes, int] | None:
+    """Соль и число итераций PBKDF2 из manifest.json; None — параметры неверные."""
+    if manifest.get("kdf") != KDF_PBKDF2:
+        return None
+    iterations = manifest.get("kdf_iterations")
+    if not isinstance(iterations, int) or isinstance(iterations, bool):
+        return None
+    if not (KDF_ITERATIONS_MIN <= iterations <= KDF_ITERATIONS_MAX):
+        return None
+    salt = _decode_salt(manifest.get("salt"))
+    if salt is None:
+        return None
+    return salt, iterations
+
+
+def _format_version(manifest: dict) -> int | None:
+    version = manifest.get("version", LEGACY_FORMAT_VERSION)
+    if not isinstance(version, int) or isinstance(version, bool):
+        return None
+    return version
 
 
 def _decode_nonce(value) -> bytes | None:
@@ -87,11 +147,31 @@ def _hmac_input(payload: bytes, nonce: bytes | None) -> bytes:
     return payload if nonce is None else nonce + payload
 
 
-def _decrypt_payload(payload: bytes, manifest: dict, backup_key: str) -> tuple[bytes | None, list[str]]:
+def _decrypt_payload(
+    payload: bytes, manifest: dict, backup_key: str, derived: bytes | None = None
+) -> tuple[bytes | None, list[str]]:
     """Расшифровывает payload.bin по версии/шифру из manifest.json. Возвращает (байты | None, расхождения)."""
-    version = manifest.get("version", LEGACY_FORMAT_VERSION)
+    version = _format_version(manifest)
     cipher = manifest.get("cipher")
-    if cipher == CIPHER_AES_GCM or version >= FORMAT_VERSION:
+    if version is None:
+        return None, [f"неизвестная версия архива: {manifest.get('version')!r}"]
+    if version >= FORMAT_VERSION:
+        if cipher != CIPHER_AES_GCM:
+            return None, [f"неизвестный шифр архива: {cipher!r}"]
+        nonce = _decode_nonce(manifest.get("nonce"))
+        if nonce is None:
+            return None, ["в manifest.json неверный nonce"]
+        params = _kdf_params(manifest)
+        if params is None:
+            return None, ["в manifest.json неверные параметры KDF"]
+        salt, iterations = params
+        key_v3 = derived if derived is not None else _derive_key_v3(backup_key, salt, iterations)
+        try:
+            plain = AESGCM(key_v3).decrypt(nonce, payload, _gcm_aad_v3(nonce))
+        except InvalidTag:
+            return None, ["payload.bin: тег AES-GCM не совпадает (архив повреждён или подменён)"]
+        return plain, []
+    if version == PREVIOUS_FORMAT_VERSION or cipher == CIPHER_AES_GCM:
         if cipher != CIPHER_AES_GCM:
             return None, [f"неизвестный шифр архива: {cipher!r}"]
         nonce = _decode_nonce(manifest.get("nonce"))
@@ -139,15 +219,18 @@ def build_archive(conn: sqlite3.Connection, backup_key: str | None) -> tuple[byt
     files = collect_files(conn)
     inner = _build_inner_zip(files, created_at, encrypted=bool(backup_key))
     if backup_key:
-        payload, nonce = _encrypt_payload_v2(inner, backup_key)
+        payload, nonce, salt, derived = _encrypt_payload_v3(inner, backup_key)
         hmac_hex = hmac.new(
-            backup_key.encode("utf-8"), _hmac_input(payload, nonce), hashlib.sha256
+            derived, _hmac_input(payload, nonce), hashlib.sha256
         ).hexdigest()
         outer_manifest = {
             "version": FORMAT_VERSION,
             "created_at": created_at,
             "encrypted": True,
             "cipher": CIPHER_AES_GCM,
+            "kdf": KDF_PBKDF2,
+            "kdf_iterations": KDF_ITERATIONS,
+            "salt": base64.b64encode(salt).decode("ascii"),
             "nonce": base64.b64encode(nonce).decode("ascii"),
             "hmac": hmac_hex,
             "files": [
@@ -191,16 +274,28 @@ def _extract(archive: bytes, key: str | None):
             if "payload.bin" not in names:
                 return None, ["в зашифрованном архиве нет payload.bin"], 0, False
             payload = outer.read("payload.bin")
-            version = manifest.get("version", LEGACY_FORMAT_VERSION)
+            version = _format_version(manifest)
+            if version is None:
+                return None, [f"неизвестная версия архива: {manifest.get('version')!r}"], 0, False
             cipher = manifest.get("cipher")
             nonce_for_hmac: bytes | None = None
-            if cipher == CIPHER_AES_GCM or version >= FORMAT_VERSION:
+            hmac_key = key.encode("utf-8")
+            if version >= FORMAT_VERSION:
+                params = _kdf_params(manifest)
+                if params is None:
+                    return None, ["в manifest.json неверные параметры KDF"], 0, False
+                nonce_for_hmac = _decode_nonce(manifest.get("nonce"))
+                if nonce_for_hmac is None:
+                    return None, ["в manifest.json неверный nonce"], 0, False
+                salt, iterations = params
+                hmac_key = _derive_key_v3(key, salt, iterations)
+            elif cipher == CIPHER_AES_GCM or version == PREVIOUS_FORMAT_VERSION:
                 nonce_for_hmac = _decode_nonce(manifest.get("nonce"))
                 if nonce_for_hmac is None:
                     return None, ["в manifest.json неверный nonce"], 0, False
             expected_hmac = str(manifest.get("hmac") or "")
             actual_hmac = hmac.new(
-                key.encode("utf-8"), _hmac_input(payload, nonce_for_hmac), hashlib.sha256
+                hmac_key, _hmac_input(payload, nonce_for_hmac), hashlib.sha256
             ).hexdigest()
             if not hmac.compare_digest(expected_hmac, actual_hmac):
                 return None, ["подпись HMAC не совпадает"], 0, False
@@ -213,7 +308,8 @@ def _extract(archive: bytes, key: str | None):
                             mismatches.append("payload.bin: sha256 не совпадает")
             if mismatches:
                 return None, mismatches, 0, False
-            inner_bytes, decrypt_mismatches = _decrypt_payload(payload, manifest, key)
+            derived_v3 = hmac_key if version >= FORMAT_VERSION else None
+            inner_bytes, decrypt_mismatches = _decrypt_payload(payload, manifest, key, derived_v3)
             if inner_bytes is None:
                 return None, decrypt_mismatches, 0, False
     try:

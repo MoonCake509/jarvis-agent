@@ -98,6 +98,9 @@ def test_run_morning_digest_uses_data(client, auth, monkeypatch):
 
 
 def test_run_evening_and_report(client, auth, monkeypatch):
+    # Дата берётся из now (run_task), поэтому замораживаем оба источника:
+    # тест не должен зависеть от даты запуска.
+    monkeypatch.setattr(clock, "now", lambda: datetime(2026, 12, 30, 21, 0, 0))
     monkeypatch.setattr(clock, "today", lambda: date(2026, 12, 30))
     client.post(API + "/finance/transactions", json={"amount": -300, "category": "еда", "date": "2026-12-30"}, headers=auth)
     client.post(API + "/tasks", json={"kind": "evening_digest", "schedule": "daily 21:00"}, headers=auth)

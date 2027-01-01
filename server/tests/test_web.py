@@ -203,3 +203,50 @@ def test_web_api_returns_real_data(client, auth):
     assert len(tasks["items"]) == 1
     assert tasks["sync_items"][0]["id"] == "t-1"
     assert tasks["total"] == 2
+
+def test_login_rate_limited_after_ten_failures(client):
+    for _ in range(10):
+        r = client.post("/web/login", data={"token": "nope"}, follow_redirects=False)
+        assert r.status_code == 401
+    r = client.post("/web/login", data={"token": "nope"}, follow_redirects=False)
+    assert r.status_code == 429
+    assert int(r.headers["retry-after"]) > 0
+    # Верный токен тоже не пускает, пока окно не истекло.
+    r = client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+    assert r.status_code == 429
+    assert "jarvis_session" not in r.cookies
+
+
+def test_login_json_rate_limited(client):
+    for _ in range(10):
+        client.post("/web/login", json={"token": "nope"})
+    r = client.post("/web/login", json={"token": "nope"})
+    assert r.status_code == 429
+    assert r.json()["error"]["code"] == "too_many_requests"
+    assert int(r.headers["retry-after"]) > 0
+
+
+def test_successful_login_resets_attempts(client):
+    for _ in range(9):
+        client.post("/web/login", data={"token": "nope"}, follow_redirects=False)
+    assert login(client).status_code == 303
+    for _ in range(9):
+        r = client.post("/web/login", data={"token": "nope"}, follow_redirects=False)
+        assert r.status_code == 401
+
+
+def test_cookie_flags_over_http_and_https(app):
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as http_client:
+        r = http_client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+        cookie = r.headers.get("set-cookie", "")
+        assert "HttpOnly" in cookie
+        assert "samesite=lax" in cookie.lower()
+        assert "Secure" not in cookie
+    with TestClient(app, base_url="https://testserver") as https_client:
+        r = https_client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+        cookie = r.headers.get("set-cookie", "")
+        assert "Secure" in cookie
+        assert "HttpOnly" in cookie
+        assert "samesite=lax" in cookie.lower()
