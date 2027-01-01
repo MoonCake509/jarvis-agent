@@ -31,8 +31,12 @@ class JarvisTileService : TileService() {
                 ),
             )
         } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(intent)
+            // Android 11–13: startActivityAndCollapse(PendingIntent) есть только с API 34,
+            // а вариант с Intent у приложений с targetSdk 34+ бросает
+            // UnsupportedOperationException (lint: StartActivityAndCollapseDeprecated).
+            // Поэтому здесь захват открывается обычным запуском активности из службы
+            // (FLAG_ACTIVITY_NEW_TASK уже в captureIntent); шторка может остаться открытой.
+            startActivity(intent)
         }
     }
 
