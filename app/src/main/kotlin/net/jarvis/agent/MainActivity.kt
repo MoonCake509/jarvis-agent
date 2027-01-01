@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import net.jarvis.agent.assistant.AssistantController
+import net.jarvis.agent.assistant.AssistantRole
 import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.debug.DebugActions
 import net.jarvis.agent.debug.DebugEntry
@@ -119,6 +120,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val assistantRole = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { settingsVersion += 1 }
+
             val openScreen by container.screens.screen.collectAsState()
 
             JarvisRoot(
@@ -136,6 +141,10 @@ class MainActivity : ComponentActivity() {
                 },
                 onPickExportFolder = { folderPicker.launch(null) },
                 onPickStatement = { statementPicker.launch(STATEMENT_MIME_TYPES) },
+                onRequestAssistant = {
+                    val intent = AssistantRole.requestIntent(this@MainActivity)
+                    if (intent != null) assistantRole.launch(intent)
+                },
             )
         }
         handleDebugIntent(intent)
@@ -241,6 +250,7 @@ fun JarvisRoot(
     onOpenExactAlarmSettings: () -> Unit,
     onPickExportFolder: () -> Unit,
     onPickStatement: () -> Unit,
+    onRequestAssistant: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
@@ -312,6 +322,7 @@ fun JarvisRoot(
                 settings.setQuietHours(enabled, from, to)
                 settingsState = settings.state()
             },
+            onRequestAssistant = onRequestAssistant,
         )
         else -> MainScreen(
             state = state,

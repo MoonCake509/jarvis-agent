@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import net.jarvis.agent.assistant.AndroidAssistantRoleStatus
 import net.jarvis.agent.assistant.AssistantController
 import net.jarvis.agent.bridge.AppAttachmentSink
 import net.jarvis.agent.bridge.AppHomeSettings
@@ -79,7 +80,12 @@ import net.jarvis.agent.tools.home.SmartHomeHub
 import net.jarvis.agent.tools.local.AlarmScheduler
 import net.jarvis.agent.tools.local.LocalStore
 import net.jarvis.agent.tools.local.android.SystemAlarmScheduler
+import net.jarvis.agent.tools.local.AesGcmExportCipher
+import net.jarvis.agent.tools.local.EncryptingExportSink
+import net.jarvis.agent.tools.local.db.DatabaseSecurity
+import net.jarvis.agent.tools.local.db.EncryptedDatabaseOpener
 import net.jarvis.agent.tools.local.db.JarvisDatabase
+import net.jarvis.agent.tools.local.db.KeystoreDbKey
 import net.jarvis.agent.tools.local.db.RoomJournal
 import net.jarvis.agent.tools.local.db.RoomLocalStore
 import net.jarvis.agent.tools.local.db.RoomSyncLocalPort
@@ -162,8 +168,21 @@ class JarvisApp : Application() {
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext
-    private val database = JarvisDatabase.build(appContext)
+    /** База открывается с шифрованием SQLCipher; ключ — в AndroidKeyStore (блок 18). */
+    private val opened = EncryptedDatabaseOpener.open(appContext)
+    private val database = opened.database
     private val dao = database.dao()
+    private val dbKey = KeystoreDbKey.loadOrCreate(appContext)
+
+    /** Что показать в настройках о шифровании базы. */
+    val databaseSecurity: String = when (val security = opened.security) {
+        is DatabaseSecurity.Encrypted ->
+            "База данных зашифрована (SQLCipher, ключ в AndroidKeyStore)."
+        is DatabaseSecurity.MigratedToEncrypted ->
+            "База данных переведена на шифрование (SQLCipher, ключ в AndroidKeyStore)."
+        is DatabaseSecurity.Plaintext ->
+            "ВНИМАНИЕ: база данных не зашифрована: " + security.reason
+    }
 
     val settings: SettingsStore = SharedPreferencesSettingsStore(appContext)
 
@@ -222,7 +241,7 @@ class AppContainer(context: Context) {
     )
 
     val tts = SystemTextToSpeech(appContext, settings.load().volume, settings.load().voice)
-    val exportSink = SafExportSink(appContext, settings)
+    val exportSink = EncryptingExportSink(SafExportSink(appContext, settings), AesGcmExportCipher(dbKey))
 
     private val capture = AccessibilityScreenCapture(appContext)
     private val telegramClient = NotConnectedTelegramClient()
@@ -368,6 +387,8 @@ class AppContainer(context: Context) {
         homeTokens,
         syncState,
         ::applySyncSchedule,
+        AndroidAssistantRoleStatus(appContext),
+        databaseSecurity,
     )
 
     val controller = AssistantController(

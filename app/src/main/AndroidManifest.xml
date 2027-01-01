@@ -76,14 +76,33 @@
         </activity>
 
         <activity
-            android:name=".widget.VoiceCaptureActivity"
+            android:name="net.jarvis.agent.widget.VoiceCaptureActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/widget_label"
             android:launchMode="singleTop"
             android:noHistory="true"
             android:taskAffinity="net.jarvis.agent.voicecapture"
-            android:theme="@style/Theme.Jarvis.Capture" />
+            android:theme="@style/Theme.Jarvis.Capture">
+            <!-- Роль ассистента (блок 18): системный вызов ассистента и долгое нажатие
+                 кнопки питания открывают тот же голосовой захват, что и виджет. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Плитка быстрых настроек «Джарвис» (блок 18). -->
+        <service
+            android:name="net.jarvis.agent.widget.JarvisTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_mic"
+            android:label="@string/widget_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".widget.MicWidgetProvider"

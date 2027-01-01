@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.service.quicksettings.TileService
 
 /**
  * Связка чистой логики MicWidgetLogic с Android: сохраняет снимок состояния,
@@ -100,6 +101,10 @@ object MicWidgetController {
         if (ids.isEmpty()) return
         val views = MicWidgetViews.build(app, snapshot.state)
         ids.forEach { id -> manager.updateAppWidget(id, views) }
+        // Плитка быстрых настроек показывает то же состояние (блок 18).
+        runCatching {
+            TileService.requestListeningState(app, ComponentName(app, JarvisTileService::class.java))
+        }
     }
 
     private fun scheduleTimeout(context: Context, deadlineMillis: Long) {

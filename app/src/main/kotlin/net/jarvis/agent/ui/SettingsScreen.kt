@@ -51,6 +51,7 @@ fun SettingsScreen(
     onSyncIntervalChange: (Int) -> Unit,
     onSaveHome: (String, String) -> Unit,
     onQuietChange: (Boolean, Int, Int) -> Unit,
+    onRequestAssistant: () -> Unit,
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
     var llmModel by remember { mutableStateOf(state.llmModel) }
@@ -115,6 +116,34 @@ fun SettingsScreen(
                     selected = state.strictMode,
                     onClick = { onStrictChange(true) },
                 )
+            }
+
+            item { SectionTitle("Ассистент и плитка") }
+            item { Hint(state.assistantStatus) }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(
+                        text = "Назначить ассистентом",
+                        onClick = onRequestAssistant,
+                    )
+                }
+            }
+            item {
+                Hint(
+                    "Плитку «Джарвис» можно добавить в быстрые настройки шторки: " +
+                        "она запускает тот же голосовой ввод и показывает, слушает ли агент.",
+                )
+            }
+
+            if (state.databaseSecurity.isNotBlank()) {
+                item { SectionTitle("Шифрование данных") }
+                item { Hint(state.databaseSecurity) }
+                item {
+                    Hint(
+                        "Экспорт данных тоже шифруется (AES-256-GCM, файл .jrvx): " +
+                            "ключ лежит в AndroidKeyStore.",
+                    )
+                }
             }
 
             item { SectionTitle("Модель: шлюз LLM") }

@@ -1,5 +1,6 @@
 package net.jarvis.agent.settings
 
+import net.jarvis.agent.assistant.AssistantRoleText
 import net.jarvis.agent.core.AddressVerdict
 import net.jarvis.agent.core.GateConfig
 import net.jarvis.agent.core.NetworkAddress
@@ -38,6 +39,12 @@ data class SettingsUiState(
     val quietToHour: Int = AppSettings.DEFAULT_QUIET_TO_HOUR,
     val tools: List<String> = emptyList(),
     val toolCount: Int = 0,
+    /** Роль ассистента: доступна ли на устройстве и назначен ли Джарвис (блок 18). */
+    val assistantAvailable: Boolean = false,
+    val assistantHeld: Boolean = false,
+    val assistantStatus: String = "",
+    /** Шифрование локальной базы: статус для экрана (блок 18). */
+    val databaseSecurity: String = "",
 )
 
 /**
@@ -64,6 +71,10 @@ class SettingsController(
     private val syncStatus: SyncStatusSource? = null,
     /** Что сделать после изменения включения или интервала: пересчитать фоновую работу. */
     private val onSyncChanged: (() -> Unit)? = null,
+    /** Статус роли ассистента; null — устройство о роли не знает. */
+    private val assistantRole: AssistantRoleStatus? = null,
+    /** Текст о шифровании базы; пусто — неизвестно. */
+    private val databaseSecurityText: String = "",
 ) {
 
     private var lastLlmError: String = ""
@@ -115,6 +126,13 @@ class SettingsController(
             quietToHour = saved.quietToHour,
             tools = tools,
             toolCount = announced.size,
+            assistantAvailable = assistantRole?.available() == true,
+            assistantHeld = assistantRole?.held() == true,
+            assistantStatus = AssistantRoleText.status(
+                assistantRole?.available() == true,
+                assistantRole?.held() == true,
+            ),
+            databaseSecurity = databaseSecurityText,
         )
     }
 
@@ -251,4 +269,13 @@ class SettingsController(
     private companion object {
         const val DEFAULT_PROVIDER = "шлюз"
     }
+}
+
+/**
+ * Статус роли ассистента на устройстве (блок 18): доступна ли роль и держит ли
+ * её приложение. Экран настроек показывает честный статус, тесты — двойник.
+ */
+interface AssistantRoleStatus {
+    fun available(): Boolean
+    fun held(): Boolean
 }
