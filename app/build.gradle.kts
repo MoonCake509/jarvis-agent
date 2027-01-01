@@ -28,8 +28,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0.8"
+        versionCode = 16
+        versionName = "1.1.0"
 
         ndk {
             // TDLib и TinyASR есть только под 64-битные ABI: arm64-v8a (телефон) и x86_64 (эмулятор).
