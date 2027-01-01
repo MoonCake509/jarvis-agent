@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
     entities = [
@@ -28,6 +29,9 @@ abstract class JarvisDatabase : RoomDatabase() {
 
     companion object {
 
+        const val VERSION = 3
+        const val DB_NAME = "jarvis.db"
+
         /** Блок 2: таблица списков (пустой список существует без пунктов). */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -48,9 +52,17 @@ abstract class JarvisDatabase : RoomDatabase() {
             }
         }
 
-        fun build(context: Context): JarvisDatabase =
-            Room.databaseBuilder(context.applicationContext, JarvisDatabase::class.java, "jarvis.db")
+        fun build(context: Context): JarvisDatabase = build(context, null)
+
+        /**
+         * passphrase != null — база открывается через SQLCipher (блок 18):
+         * ключ передаётся в Room через SupportOpenHelperFactory.
+         */
+        fun build(context: Context, passphrase: ByteArray?): JarvisDatabase {
+            val builder = Room.databaseBuilder(context.applicationContext, JarvisDatabase::class.java, DB_NAME)
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                .build()
+            if (passphrase != null) builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
+            return builder.build()
+        }
     }
 }

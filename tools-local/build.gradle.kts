@@ -30,6 +30,8 @@ dependencies {
     api(libs.androidx.room.runtime)
     api(libs.androidx.room.ktx)
     implementation(libs.kotlinx.coroutines.core)
+    // Шифрование локальной базы (блок 18, ADR-094).
+    implementation(libs.sqlcipher.android)
     ksp(libs.androidx.room.compiler)
 
     testImplementation(libs.junit)
