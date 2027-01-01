@@ -1,10 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Блок 17, ADR-084: Android при targetSdk 35 сам блокирует http:// (cleartext).
-    Настройки допускают http:// только к домашним адресам (192.168…, 10…,
-    172.16…31…, localhost, *.local) — это проверяет NetworkAddress при сохранении
-    и перед запросом; для внешних адресов нужен https://.
+    Блок 19, ADR-108: платформа больше не разрешает cleartext всему трафику.
+    base-config запрещает http://, а домашние имена (localhost, *.local, *.lan,
+    *.home.arpa) разрешены явным domain-config. Диапазоны приватных IP и
+    короткие имена без точки в XML выразить нельзя, поэтому в релизной сборке
+    http:// к 192.168…/10…/172.16…31… и к короткому имени платформа блокирует:
+    нужен https:// или домашнее имя. В отладочной сборке действует
+    src/debug/res/xml/network_security_config.xml с полным разрешением cleartext.
+    Политика приложения (NetworkAddress) остаётся вторым слоем и по-прежнему
+    не пускает публичный http://.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">127.0.0.1</domain>
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="true">lan</domain>
+        <domain includeSubdomains="true">home.arpa</domain>
+    </domain-config>
 </network-security-config>

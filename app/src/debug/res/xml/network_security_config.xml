@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Отладочная сборка (блок 19, ADR-108): cleartext разрешён полностью, чтобы
+    эмулятор и локальные проверки работали с http://. Релизная сборка берёт
+    src/main/res/xml/network_security_config.xml с запретом по умолчанию.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

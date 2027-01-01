@@ -53,6 +53,23 @@
     <uses-feature
         android:name="android.hardware.camera.flash"
         android:required="false" />
+    <!-- Микрофон, геолокация, Wi-Fi и сенсорный экран тоже не обязательны:
+         без них приложение ставится на планшет и работает в урезанном виде. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.touchscreen.faketouch"
+        android:required="false" />
 
     <!-- Открытие приложений по названию: виден только список установленных программ. -->
     <queries>
