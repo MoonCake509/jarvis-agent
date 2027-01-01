@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.jarvis.agent.assistant.AssistantController
 import net.jarvis.agent.assistant.AssistantRole
@@ -29,6 +30,8 @@ import net.jarvis.agent.debug.DebugActions
 import net.jarvis.agent.debug.DebugEntry
 import net.jarvis.agent.debug.DebugExtras
 import net.jarvis.agent.settings.SettingsController
+import net.jarvis.agent.telegram.TelegramAuthStep
+import net.jarvis.agent.telegram.TelegramGateway
 import net.jarvis.agent.tools.a11y.android.ProjectionHub
 import net.jarvis.agent.tools.server.ScreenOpener
 import net.jarvis.agent.tools.system.android.ShizukuAccess
@@ -36,6 +39,7 @@ import net.jarvis.agent.ui.ConfirmationPanel
 import net.jarvis.agent.ui.JournalScreen
 import net.jarvis.agent.ui.MainScreen
 import net.jarvis.agent.ui.SettingsScreen
+import net.jarvis.agent.ui.TelegramLoginScreen
 import net.jarvis.agent.ui.analytics.AnalyticsLoader
 import net.jarvis.agent.ui.analytics.FinanceScreen
 import net.jarvis.agent.ui.analytics.HealthScreen
@@ -162,6 +166,7 @@ class MainActivity : ComponentActivity() {
                         settingsVersion += 1
                     }
                 },
+                telegram = container.telegram,
             )
         }
         handleDebugIntent(intent)
@@ -296,6 +301,7 @@ fun JarvisRoot(
     tinyAsrProgress: String,
     onSttEngineChange: (String) -> Unit,
     onDownloadTinyAsr: () -> Unit,
+    telegram: TelegramGateway,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
@@ -303,6 +309,16 @@ fun JarvisRoot(
     var settingsState by remember { mutableStateOf(settings.state()) }
     LaunchedEffect(settingsVersion, settingsOpen) {
         if (settingsOpen) settingsState = settings.state()
+    }
+    var telegramOpen by remember { mutableStateOf(false) }
+    var telegramStep by remember { mutableStateOf(TelegramAuthStep.NONE) }
+    var telegramStatus by remember { mutableStateOf("") }
+    LaunchedEffect(telegramOpen) {
+        while (telegramOpen) {
+            telegramStep = telegram.step()
+            telegramStatus = telegram.status()
+            delay(700)
+        }
     }
     val confirmation = state.confirmation
     when {
@@ -322,6 +338,22 @@ fun JarvisRoot(
             entries = state.journal,
             onBack = { journalOpen = false },
         )
+        telegramOpen -> {
+            val keys = telegram.keys()
+            TelegramLoginScreen(
+                step = telegramStep,
+                status = telegramStatus,
+                apiId = keys.first,
+                apiHash = keys.second,
+                onSaveKeys = { id, hash -> telegram.saveKeys(id, hash) },
+                onSubmit = { value -> telegram.submit(value) },
+                onRevoke = { telegram.revoke() },
+                onBack = {
+                    telegramOpen = false
+                    settingsState = settings.state()
+                },
+            )
+        }
         settingsOpen -> SettingsScreen(
             state = settingsState,
             onBack = { settingsOpen = false },
@@ -374,6 +406,7 @@ fun JarvisRoot(
             },
             onDownloadTinyAsr = onDownloadTinyAsr,
             tinyAsrProgress = tinyAsrProgress,
+            onOpenTelegram = { telegramOpen = true },
         )
         else -> MainScreen(
             state = state,

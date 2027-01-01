@@ -134,7 +134,8 @@ import net.jarvis.agent.llm.LlmLog
 import net.jarvis.agent.llm.LlmLogSink
 import net.jarvis.agent.llm.LlmRouter
 import net.jarvis.agent.llm.LlmSettings
-import net.jarvis.agent.telegram.NotConnectedTelegramClient
+import net.jarvis.agent.telegram.TelegramClientRouter
+import net.jarvis.agent.telegram.TelegramGateway
 import net.jarvis.agent.tools.system.android.AndroidConnectedDevices
 import net.jarvis.agent.tools.system.android.OverpassPlaces
 import net.jarvis.agent.stt.TinyAsrLauncher
@@ -247,7 +248,9 @@ class AppContainer(context: Context) {
     val exportSink = EncryptingExportSink(SafExportSink(appContext, settings), AesGcmExportCipher(dbKey))
 
     private val capture = AccessibilityScreenCapture(appContext)
-    private val telegramClient = NotConnectedTelegramClient()
+    /** Сеанс Telegram: библиотека стартует, когда в настройках есть ключи (блок 18, пункт 3). */
+    val telegram = TelegramGateway(appContext, settings)
+    private val telegramClient = TelegramClientRouter { telegram.client() }
     private val geofenceStore = AndroidGeofenceStore(appContext)
 
     val registry: ToolRegistry = buildRegistry(
@@ -403,6 +406,7 @@ class AppContainer(context: Context) {
         AndroidAssistantRoleStatus(appContext),
         databaseSecurity,
         tinyAsrStatus = { tinyAsr.status() },
+        telegramStatusText = { telegram.summary() },
     )
 
     val controller = AssistantController(

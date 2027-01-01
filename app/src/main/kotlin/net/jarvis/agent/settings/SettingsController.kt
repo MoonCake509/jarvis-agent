@@ -48,6 +48,8 @@ data class SettingsUiState(
     /** Движок распознавания и статус офлайн-модели (блок 18, пункт 2). */
     val sttEngine: String = AppSettings.STT_SYSTEM,
     val tinyAsrStatus: String = "",
+    /** Telegram: подключён ли сеанс и что делать дальше (блок 18, пункт 3). */
+    val telegramStatus: String = "",
 )
 
 /**
@@ -80,6 +82,8 @@ class SettingsController(
     private val databaseSecurityText: String = "",
     /** Статус офлайн-распознавания: библиотека, модель на диске. */
     private val tinyAsrStatus: () -> String = { "" },
+    /** Статус сеанса Telegram; библиотеку не запускает. */
+    private val telegramStatusText: () -> String = { "" },
 ) {
 
     private var lastLlmError: String = ""
@@ -140,6 +144,7 @@ class SettingsController(
             databaseSecurity = databaseSecurityText,
             sttEngine = saved.sttEngine,
             tinyAsrStatus = tinyAsrStatus(),
+            telegramStatus = telegramStatusText(),
         )
     }
 

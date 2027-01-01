@@ -55,6 +55,7 @@ fun SettingsScreen(
     onRequestAssistant: () -> Unit,
     onSttEngineChange: (String) -> Unit,
     onDownloadTinyAsr: () -> Unit,
+    onOpenTelegram: () -> Unit,
     tinyAsrProgress: String = "",
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
@@ -181,6 +182,20 @@ fun SettingsScreen(
                             "ключ лежит в AndroidKeyStore.",
                     )
                 }
+            }
+
+            item { SectionTitle("Telegram") }
+            item { Hint(state.telegramStatus) }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(text = "Telegram: вход", onClick = onOpenTelegram)
+                }
+            }
+            item {
+                Hint(
+                    "Ключи api_id и api_hash лежат в настройках телефона и в APK не попадают. " +
+                        "Сеанс и база TDLib — в приватной папке приложения.",
+                )
             }
 
             item { SectionTitle("Модель: шлюз LLM") }

@@ -23,6 +23,8 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    // TDLib (блок 18, пункт 3): типы TdApi нужны и приложению для экрана входа.
+    api(libs.tdlib.core)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
