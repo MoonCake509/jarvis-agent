@@ -27,6 +27,7 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         quietEnabled = prefs.getBoolean(KEY_QUIET_ENABLED, true),
         quietFromHour = prefs.getInt(KEY_QUIET_FROM, AppSettings.DEFAULT_QUIET_FROM_HOUR).coerceIn(0, 23),
         quietToHour = prefs.getInt(KEY_QUIET_TO, AppSettings.DEFAULT_QUIET_TO_HOUR).coerceIn(0, 23),
+        sttEngine = prefs.getString(KEY_STT_ENGINE, AppSettings.STT_SYSTEM) ?: AppSettings.STT_SYSTEM,
     )
 
     override fun save(settings: AppSettings) {
@@ -52,6 +53,7 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
             .putBoolean(KEY_QUIET_ENABLED, settings.quietEnabled)
             .putInt(KEY_QUIET_FROM, settings.quietFromHour.coerceIn(0, 23))
             .putInt(KEY_QUIET_TO, settings.quietToHour.coerceIn(0, 23))
+            .putString(KEY_STT_ENGINE, settings.sttEngine)
             .apply()
     }
 
@@ -89,5 +91,6 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         const val KEY_QUIET_ENABLED = "quiet_enabled"
         const val KEY_QUIET_FROM = "quiet_from_hour"
         const val KEY_QUIET_TO = "quiet_to_hour"
+        const val KEY_STT_ENGINE = "stt_engine"
     }
 }

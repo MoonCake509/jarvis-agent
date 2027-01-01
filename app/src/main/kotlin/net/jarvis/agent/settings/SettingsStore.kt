@@ -33,8 +33,12 @@ data class AppSettings(
     val quietEnabled: Boolean = true,
     val quietFromHour: Int = DEFAULT_QUIET_FROM_HOUR,
     val quietToHour: Int = DEFAULT_QUIET_TO_HOUR,
+    /** Движок распознавания: системный или офлайн tinyasr (блок 18, пункт 2). */
+    val sttEngine: String = STT_SYSTEM,
 ) {
     companion object {
+        const val STT_SYSTEM = "system"
+        const val STT_TINYASR = "tinyasr"
         const val DEFAULT_VOLUME = 80
         const val DEFAULT_LLM_TIMEOUT_MILLIS = 15_000L
         const val DEFAULT_SYNC_INTERVAL_MINUTES = 30

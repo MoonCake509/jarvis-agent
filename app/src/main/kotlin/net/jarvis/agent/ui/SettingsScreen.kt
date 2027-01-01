@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import net.jarvis.agent.settings.AppSettings
 import net.jarvis.agent.settings.SettingsUiState
 
 /** Интервалы фоновой синхронизации: меньше 15 минут WorkManager не примет. */
@@ -52,6 +53,9 @@ fun SettingsScreen(
     onSaveHome: (String, String) -> Unit,
     onQuietChange: (Boolean, Int, Int) -> Unit,
     onRequestAssistant: () -> Unit,
+    onSttEngineChange: (String) -> Unit,
+    onDownloadTinyAsr: () -> Unit,
+    tinyAsrProgress: String = "",
 ) {
     var llmBaseUrl by remember { mutableStateOf(state.llmBaseUrl) }
     var llmModel by remember { mutableStateOf(state.llmModel) }
@@ -115,6 +119,39 @@ fun SettingsScreen(
                     text = "Строгий: спрашиваю и на лёгких действиях",
                     selected = state.strictMode,
                     onClick = { onStrictChange(true) },
+                )
+            }
+
+            item { SectionTitle("Распознавание речи") }
+            item {
+                SettingRow(
+                    text = "Системное распознавание",
+                    selected = state.sttEngine != AppSettings.STT_TINYASR,
+                    onClick = { onSttEngineChange(AppSettings.STT_SYSTEM) },
+                )
+            }
+            item {
+                SettingRow(
+                    text = "TinyASR: офлайн, без сети",
+                    selected = state.sttEngine == AppSettings.STT_TINYASR,
+                    onClick = { onSttEngineChange(AppSettings.STT_TINYASR) },
+                )
+            }
+            if (state.tinyAsrStatus.isNotBlank()) {
+                item { Hint(state.tinyAsrStatus) }
+            }
+            if (tinyAsrProgress.isNotBlank()) {
+                item { Hint(tinyAsrProgress) }
+            }
+            item {
+                Row(modifier = Modifier.padding(vertical = JarvisSpace.Xs)) {
+                    ActionButton(text = "Скачать модель", onClick = onDownloadTinyAsr)
+                }
+            }
+            item {
+                Hint(
+                    "Модель (около 33 МиБ) скачивается с HuggingFace в папку приложения " +
+                        "и в APK не входит. Пока модели нет, работает системное распознавание.",
                 )
             }
 

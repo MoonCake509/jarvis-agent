@@ -59,6 +59,7 @@ import net.jarvis.agent.server.HttpJarvisServerClient
 import net.jarvis.agent.server.JarvisServerClient
 import net.jarvis.agent.server.ServerSettings
 import net.jarvis.agent.settings.AppLlmSettings
+import net.jarvis.agent.settings.AppSettings
 import net.jarvis.agent.settings.KeystoreTokenStore
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.settings.SettingsStore
@@ -136,7 +137,9 @@ import net.jarvis.agent.llm.LlmSettings
 import net.jarvis.agent.telegram.NotConnectedTelegramClient
 import net.jarvis.agent.tools.system.android.AndroidConnectedDevices
 import net.jarvis.agent.tools.system.android.OverpassPlaces
+import net.jarvis.agent.stt.TinyAsrLauncher
 import net.jarvis.agent.ui.analytics.AnalyticsLoader
+import net.jarvis.agent.voice.SwitchingSpeechToText
 import net.jarvis.agent.voice.android.AndroidSpeechRecognizer
 import net.jarvis.agent.voice.android.SystemTextToSpeech
 import net.jarvis.agent.work.SyncDecision
@@ -377,6 +380,16 @@ class AppContainer(context: Context) {
     private val nlu = Nlu()
     private val agent = buildAppAgent(registry, journal, nlu, SystemClock, gateConfig)
 
+    /** Офлайн-распознавание: нативная библиотека, модель на диске, выбор движка (блок 18). */
+    val tinyAsr = TinyAsrLauncher(appContext)
+    val tinyAsrProgress = tinyAsr.progress
+    private val systemStt = AndroidSpeechRecognizer(appContext)
+    val stt = SwitchingSpeechToText(
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    ) {
+        if (settings.load().sttEngine == AppSettings.STT_TINYASR) tinyAsr.recognizer() else systemStt
+    }
+
     val settingsController = SettingsController(
         settings,
         tts,
@@ -389,13 +402,14 @@ class AppContainer(context: Context) {
         ::applySyncSchedule,
         AndroidAssistantRoleStatus(appContext),
         databaseSecurity,
+        tinyAsrStatus = { tinyAsr.status() },
     )
 
     val controller = AssistantController(
         agent = agent,
         nlu = nlu,
         factory = IntentFactory(),
-        stt = AndroidSpeechRecognizer(appContext),
+        stt = stt,
         tts = tts,
         journal = journal,
         summary = SummaryProvider(store, battery, SystemClock),

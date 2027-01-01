@@ -45,6 +45,9 @@ data class SettingsUiState(
     val assistantStatus: String = "",
     /** Шифрование локальной базы: статус для экрана (блок 18). */
     val databaseSecurity: String = "",
+    /** Движок распознавания и статус офлайн-модели (блок 18, пункт 2). */
+    val sttEngine: String = AppSettings.STT_SYSTEM,
+    val tinyAsrStatus: String = "",
 )
 
 /**
@@ -75,6 +78,8 @@ class SettingsController(
     private val assistantRole: AssistantRoleStatus? = null,
     /** Текст о шифровании базы; пусто — неизвестно. */
     private val databaseSecurityText: String = "",
+    /** Статус офлайн-распознавания: библиотека, модель на диске. */
+    private val tinyAsrStatus: () -> String = { "" },
 ) {
 
     private var lastLlmError: String = ""
@@ -133,7 +138,15 @@ class SettingsController(
                 assistantRole?.held() == true,
             ),
             databaseSecurity = databaseSecurityText,
+            sttEngine = saved.sttEngine,
+            tinyAsrStatus = tinyAsrStatus(),
         )
+    }
+
+    /** Выбрать движок распознавания: системный или офлайн tinyasr. */
+    fun setSttEngine(engine: String) {
+        val safe = if (engine == AppSettings.STT_TINYASR) AppSettings.STT_TINYASR else AppSettings.STT_SYSTEM
+        store.save(store.load().copy(sttEngine = safe))
     }
 
     /** null — вернуть системный голос по умолчанию. */

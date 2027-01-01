@@ -19,7 +19,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import net.jarvis.agent.assistant.AssistantController
 import net.jarvis.agent.assistant.AssistantRole
 import net.jarvis.agent.core.JarvisLog
@@ -38,6 +40,7 @@ import net.jarvis.agent.ui.analytics.AnalyticsLoader
 import net.jarvis.agent.ui.analytics.FinanceScreen
 import net.jarvis.agent.ui.analytics.HealthScreen
 import net.jarvis.agent.ui.analytics.MailScreen
+import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
 
@@ -124,6 +127,9 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.StartActivityForResult(),
             ) { settingsVersion += 1 }
 
+            val scope = rememberCoroutineScope()
+            val tinyAsrProgress by container.tinyAsrProgress.collectAsState()
+
             val openScreen by container.screens.screen.collectAsState()
 
             JarvisRoot(
@@ -144,6 +150,17 @@ class MainActivity : ComponentActivity() {
                 onRequestAssistant = {
                     val intent = AssistantRole.requestIntent(this@MainActivity)
                     if (intent != null) assistantRole.launch(intent)
+                },
+                tinyAsrProgress = tinyAsrProgress,
+                onSttEngineChange = { engine ->
+                    container.settingsController.setSttEngine(engine)
+                    settingsVersion += 1
+                },
+                onDownloadTinyAsr = {
+                    scope.launch {
+                        container.tinyAsr.download()
+                        settingsVersion += 1
+                    }
                 },
             )
         }
@@ -171,6 +188,28 @@ class MainActivity : ComponentActivity() {
         )
         val done = DebugEntry.handle(BuildConfig.DEBUG, extras, debugActions)
         if (done > 0) JarvisLog.i("debug", "отладочный вход: команд " + done)
+        if (BuildConfig.DEBUG) handleTinyAsrDebug(intent)
+    }
+
+    /**
+     * Отладочная проверка офлайн-распознавания (блок 18): по extras
+     * `jarvis_tinyasr` — самопроверка нативной части, по `jarvis_tinyasr_download` —
+     * скачивание модели и проверка после него. Результат уходит в журнал.
+     */
+    private fun handleTinyAsrDebug(intent: Intent) {
+        val download = intent.getStringExtra(EXTRA_TINYASR_DOWNLOAD)
+        val check = intent.getStringExtra(EXTRA_TINYASR)
+        if (download.isNullOrBlank() && check.isNullOrBlank()) return
+        val launcher = (application as JarvisApp).container.tinyAsr
+        lifecycleScope.launch {
+            if (!download.isNullOrBlank()) {
+                val failure = launcher.download()
+                JarvisLog.i("tinyasr", "скачивание модели: " + (failure ?: "готово"))
+            }
+            if (!check.isNullOrBlank() || !download.isNullOrBlank()) {
+                JarvisLog.i("tinyasr", launcher.selfCheck())
+            }
+        }
     }
 
     private val debugActions: DebugActions by lazy {
@@ -200,6 +239,9 @@ class MainActivity : ComponentActivity() {
         }
 
     private companion object {
+        const val EXTRA_TINYASR = "jarvis_tinyasr"
+        const val EXTRA_TINYASR_DOWNLOAD = "jarvis_tinyasr_download"
+
         val STATEMENT_MIME_TYPES: Array<String> = arrayOf(
             "text/csv",
             "text/comma-separated-values",
@@ -251,6 +293,9 @@ fun JarvisRoot(
     onPickExportFolder: () -> Unit,
     onPickStatement: () -> Unit,
     onRequestAssistant: () -> Unit,
+    tinyAsrProgress: String,
+    onSttEngineChange: (String) -> Unit,
+    onDownloadTinyAsr: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
     var journalOpen by remember { mutableStateOf(false) }
@@ -323,6 +368,12 @@ fun JarvisRoot(
                 settingsState = settings.state()
             },
             onRequestAssistant = onRequestAssistant,
+            onSttEngineChange = { engine ->
+                settings.setSttEngine(engine)
+                settingsState = settings.state()
+            },
+            onDownloadTinyAsr = onDownloadTinyAsr,
+            tinyAsrProgress = tinyAsrProgress,
         )
         else -> MainScreen(
             state = state,
