@@ -5,8 +5,8 @@
 | Что | Значение |
 | --- | --- |
 | Файл | ассет `jarvis-1.1.1.apk` релиза `v1.1.1` в GitHub Releases; в git APK не хранится |
-| Размер | 67 908 874 байта |
-| SHA-256 | `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8` |
+| Размер | 67 909 170 байт |
+| SHA-256 | `DA3A7BF04A8F15C9D04F29209CB77550B6F0C428A899E0C29730A32697F74AA7` |
 | Подпись | тот же ключ релиза: CN=Jarvis Release, OU=Owner, O=Jarvis, C=RU |
 | SHA-256 сертификата | `c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae` |
 
@@ -24,6 +24,7 @@
 - Сервер (ADR-103, ADR-104): вход в веб-клиент ограничен — 10 неудачных попыток за 5 минут с одного адреса, дальше `429` с `Retry-After`; cookie сессии с `HttpOnly`, `SameSite=Lax`, `Secure` при https; ключ бэкапа выводится через PBKDF2-HMAC-SHA256 (соль 16 байт, 210 000 итераций), формат v3, копии v1 и v2 читаются. Тест `test_run_evening_and_report` больше не зависит от даты запуска.
 - Репозиторий (ADR-105): APK убраны из HEAD и публикуются ассетами GitHub Releases; добавлен `LICENSE` (MIT).
 - CI (ADR-106): `.github/workflows/ci.yml` — `gradle test`, `:app:lint`, серверный `pytest`; instrumented-тесты только по `workflow_dispatch`.
+- Сеть и возможности (ADR-108, находки аудита 1.0.8): в релизной сборке платформа запрещает cleartext по умолчанию и разрешает его только домашним именам (`localhost`, `127.0.0.1`, `local`, `lan`, `home.arpa`); отладочная сборка разрешает cleartext полностью. В манифест добавлены необязательные `uses-feature` (микрофон, геолокация, GPS, Wi-Fi, сенсорный экран) — приложение ставится на планшеты. В релизной сборке `http://` к приватному IP и к короткому имени без точки больше не работает: нужен `https://` или домашнее имя.
 
 ## Что проверить на устройстве
 
@@ -38,9 +39,10 @@
 | Проверка | Результат |
 | --- | --- |
 | Серверный `pytest` (полный прогон) | 420 тестов, 0 падений / 0 ошибок / 0 пропусков, 23 мин 11 с (1391 с); одно предупреждение — устаревший `httpx` в `starlette.testclient` |
-| `gradle test`, `:app:lint`, сборки debug/androidTest/release | BUILD SUCCESSFUL за 4 мин 52 с, 1206 задач; 248 XML-файлов, 4710 прогонов, 0 падений / 0 ошибок / 0 пропусков; lint — 0 ошибок, 48 предупреждений |
-| APK | `releases/jarvis-1.1.1.apk`, 67 908 874 байта, SHA-256 `0061AB3C557979B9FBE5E8A1991C24FA2701CD04450DE05BA76B961658FF5CC8`; `releases/jarvis-1.1.1.sha256` — 83 байта, формат sha256sum (верхний регистр, два пробела, имя, LF), без BOM |
-| `aapt2 dump badging` | `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35 |
+| `gradle test`, `:app:lint`, сборки debug/androidTest/release | BUILD SUCCESSFUL; 248 XML-файлов, 4714 прогонов, 0 падений / 0 ошибок / 0 пропусков; lint — 0 ошибок, 48 предупреждений; предупреждений компилятора нет |
+| APK | `releases/jarvis-1.1.1.apk`, 67 909 170 байт, SHA-256 `DA3A7BF04A8F15C9D04F29209CB77550B6F0C428A899E0C29730A32697F74AA7`; `releases/jarvis-1.1.1.sha256` — 83 байта, формат sha256sum (верхний регистр, два пробела, имя, LF), без BOM |
+| `aapt2 dump badging` | `net.jarvis.agent`, versionCode 17, versionName 1.1.1, minSdk 30, targetSdk 35; `uses-feature-not-required`: camera, camera.flash, location, location.gps, microphone, telephony, touchscreen.faketouch, wifi |
+| `aapt2 dump xmltree` | релизный APK: `base-config cleartextTrafficPermitted=false`, `domain-config` с `localhost`, `127.0.0.1`, `local`, `lan`, `home.arpa`; отладочный APK: `cleartextTrafficPermitted=true` |
 | `apksigner verify --print-certs` | код 0, CN=Jarvis Release, OU=Owner, O=Jarvis, C=RU; SHA-256 сертификата `c09d868bd2cd92670119cc5dfd1dd1a1eba8d95babcd379c3e5c96bce97738ae` — тот же ключ, что у 1.0.0–1.1.0 |
 | Эмулятор `emulator-5554` (Android 13), релизный APK | `adb install -r` 1.1.1 поверх 1.1.0: база осталась зашифрованной, падений `AndroidRuntime` нет |
 | Эмулятор, debug 1.1.1 + androidTest | шесть тестов `DbWipeRegressionTest` — OK; заголовок `jarvis.db` не `SQLite format 3` после срабатывания будильника, кнопки в уведомлении, таймера, напоминания и `BOOT_COMPLETED` |
