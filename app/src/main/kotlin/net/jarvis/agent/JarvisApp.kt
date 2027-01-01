@@ -180,7 +180,8 @@ class AppContainer(context: Context) {
     private val opened = EncryptedDatabaseOpener.open(appContext)
     private val database = opened.database
     private val dao = database.dao()
-    private val dbKey = KeystoreDbKey.loadOrCreate(appContext)
+    /** Ключ экспорта — тот же, что у базы; новый создаётся только если база не зашифрована. */
+    private val dbKey = opened.key ?: (KeystoreDbKey.load(appContext) ?: KeystoreDbKey.create(appContext))
 
     /** Что показать в настройках о шифровании базы. */
     val databaseSecurity: String = when (val security = opened.security) {

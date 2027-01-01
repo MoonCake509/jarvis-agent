@@ -1,6 +1,7 @@
 package net.jarvis.agent.tools.local.db
 
 import android.content.Context
+import net.zetetic.database.DatabaseErrorHandler
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.io.File
 
@@ -11,49 +12,121 @@ sealed class DatabaseSecurity {
     data class Plaintext(val reason: String) : DatabaseSecurity()
 }
 
-class OpenedDatabase(val database: JarvisDatabase, val security: DatabaseSecurity)
+class OpenedDatabase(
+    val database: JarvisDatabase,
+    val security: DatabaseSecurity,
+    /** Ключ, которым открыта база; null — база не зашифрована. */
+    val key: ByteArray? = null,
+)
 
 /**
  * Открытие базы с шифрованием SQLCipher. Существующая незашифрованная база
  * переносится в зашифрованную (sqlcipher_export) с проверкой целостности;
  * если перенос или открытие не удались, база остаётся прежней и приложение
  * честно сообщает, что она не зашифрована.
+ *
+ * Блок 19: открывать зашифрованный файл можно только с его ключом. Перед тем
+ * как отдать ключ Room, ключ проверяется пробой SQLCipher с обработчиком
+ * повреждения, который не удаляет файл.
  */
 object EncryptedDatabaseOpener {
 
+    /** Обработчик повреждения, который не трогает файл базы (блок 19). */
+    private val keepFile: DatabaseErrorHandler = DatabaseErrorHandler { _, _ -> }
+
+    /** Приложение: создать, перенести или открыть базу. Бросает, если открыть нельзя. */
     fun open(context: Context): OpenedDatabase {
         val app = context.applicationContext
         loadNative()
         val file = app.getDatabasePath(JarvisDatabase.DB_NAME)
-        val header = if (file.exists()) {
-            file.inputStream().use { stream -> ByteArray(16).also { stream.read(it) } }
-        } else {
-            null
-        }
+        val header = DbFilePlan.headerOf(file)
         return when (DbFilePlan.plan(file.exists(), header)) {
-            DbOpenPlan.CREATE_ENCRYPTED, DbOpenPlan.OPEN_ENCRYPTED -> {
-                val key = KeystoreDbKey.loadOrCreate(app)
-                OpenedDatabase(JarvisDatabase.build(app, key), DatabaseSecurity.Encrypted)
+            DbOpenPlan.CREATE_ENCRYPTED -> {
+                // Файла нет — новый ключ можно создать свободно.
+                val key = KeystoreDbKey.load(app) ?: KeystoreDbKey.create(app)
+                OpenedDatabase(JarvisDatabase.build(app, key), DatabaseSecurity.Encrypted, key)
+            }
+            DbOpenPlan.OPEN_ENCRYPTED -> {
+                // Файл зашифрован: новый ключ создавать нельзя, с чужим ключом
+                // база не откроется, а Room принял бы файл за повреждённый.
+                val key = KeystoreDbKey.load(app)
+                    ?: throw IllegalStateException("нет ключа для зашифрованной базы")
+                verifyKey(file, key)
+                OpenedDatabase(JarvisDatabase.build(app, key), DatabaseSecurity.Encrypted, key)
             }
             DbOpenPlan.MIGRATE_PLAINTEXT -> openAfterMigration(app, file)
         }
     }
 
+    /**
+     * Фоновые приёмники: открыть уже существующую зашифрованную базу.
+     * null — файла нет, он не зашифрован, ключ недоступен (до разблокировки)
+     * или ключ файл не открывает. База не создаётся и не переносится.
+     */
+    fun openExisting(context: Context): OpenedDatabase? = try {
+        val app = context.applicationContext
+        loadNative()
+        val file = app.getDatabasePath(JarvisDatabase.DB_NAME)
+        val key = if (DbFilePlan.isEncryptedFile(file)) KeystoreDbKey.load(app) else null
+        if (key == null) {
+            null
+        } else {
+            verifyKey(file, key)
+            OpenedDatabase(JarvisDatabase.build(app, key), DatabaseSecurity.Encrypted, key)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Проверка, что ключ действительно открывает файл. Проба идёт напрямую через
+     * SQLCipher, а не через Room: при неверном ключе Room получает «повреждённую»
+     * базу и создаёт пустую (блок 19).
+     */
+    private fun verifyKey(file: File, key: ByteArray) {
+        val database = SQLiteDatabase.openDatabase(
+            file.absolutePath,
+            key,
+            null,
+            SQLiteDatabase.OPEN_READWRITE,
+            keepFile,
+            null,
+        )
+        try {
+            database.rawQuery("SELECT count(*) FROM sqlite_master", null).use { it.moveToFirst() }
+        } finally {
+            database.close()
+        }
+    }
+
     private fun openAfterMigration(context: Context, file: File): OpenedDatabase {
         val dir = file.parentFile ?: return plaintext(context, "нет папки базы данных")
-        val key = KeystoreDbKey.loadOrCreate(context)
+        // Файл не зашифрован: старый ключ не подходит, новый создать можно.
+        val key = KeystoreDbKey.load(context) ?: KeystoreDbKey.create(context)
         val failure = migrate(file, dir, key)
-        if (failure != null) return plaintext(context, failure)
+        if (failure != null) {
+            restorePlaintextBackup(dir, file)
+            return plaintext(context, failure)
+        }
         val database = JarvisDatabase.build(context, key)
         val opened = runCatching { database.openHelper.writableDatabase }.isSuccess
         if (opened) {
             File(dir, JarvisDatabase.DB_NAME + ".bak").delete()
-            return OpenedDatabase(database, DatabaseSecurity.MigratedToEncrypted)
+            return OpenedDatabase(database, DatabaseSecurity.MigratedToEncrypted, key)
         }
         runCatching { database.close() }
         file.delete()
         File(dir, JarvisDatabase.DB_NAME + ".bak").renameTo(file)
         return plaintext(context, "зашифрованная база не открылась, оставлена прежняя")
+    }
+
+    /** Если перенос сорвался после подмены файла — вернуть прежнюю незашифрованную базу. */
+    private fun restorePlaintextBackup(dir: File, file: File) {
+        val backup = File(dir, JarvisDatabase.DB_NAME + ".bak")
+        if (backup.exists() && DbFilePlan.isEncryptedFile(file)) {
+            runCatching { file.delete() }
+            runCatching { backup.renameTo(file) }
+        }
     }
 
     private fun plaintext(context: Context, reason: String): OpenedDatabase =
@@ -121,6 +194,7 @@ object EncryptedDatabaseOpener {
         } catch (e: Exception) {
             runCatching { plain.delete() }
             runCatching { fresh.delete() }
+            restorePlaintextBackup(dir, file)
             e.message ?: e.javaClass.simpleName
         }
     }

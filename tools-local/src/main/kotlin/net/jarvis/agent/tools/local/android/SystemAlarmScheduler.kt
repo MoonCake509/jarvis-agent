@@ -124,6 +124,15 @@ class SystemAlarmScheduler(private val context: Context) : AlarmScheduler {
             }
         }
 
+        /**
+         * Кнопка «Отключить» до разблокировки (блок 19): база недоступна, поэтому
+         * будильник снимаем с расписания и из копии в защищённом хранилище
+         * устройства. Состояние разового будильника синхронизирует BootReceiver.
+         */
+        fun disableFromCache(context: Context, alarmId: Long) {
+            SystemAlarmScheduler(context).cancelAlarm(alarmId)
+        }
+
         // Строки срабатываний, заголовки и id записи — общие с действиями уведомлений (ADR-081).
         const val ACTION_ALARM = NotificationActions.TRIGGER_ALARM
         const val ACTION_TIMER = NotificationActions.TRIGGER_TIMER

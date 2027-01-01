@@ -9,9 +9,10 @@ import net.jarvis.agent.tools.local.AlarmBootRestore
 import net.jarvis.agent.tools.local.AlarmFiring
 import net.jarvis.agent.tools.local.AlarmRules
 import net.jarvis.agent.tools.local.NotificationAction
+import net.jarvis.agent.tools.local.NotificationActionResult
 import net.jarvis.agent.tools.local.NotificationActions
 import net.jarvis.agent.tools.local.NotificationKind
-import net.jarvis.agent.tools.local.db.JarvisDatabase
+import net.jarvis.agent.tools.local.db.EncryptedDatabaseOpener
 import net.jarvis.agent.tools.local.db.RoomLocalStore
 import java.time.LocalDateTime
 
@@ -21,6 +22,13 @@ import java.time.LocalDateTime
  * и полноэкранное уведомление), а затем переставляет повторяющийся будильник
  * на следующее срабатывание или выключает разовый. Таймер и напоминание —
  * уведомление со звуком и кнопками действий.
+ *
+ * Блок 19: база открывается только через EncryptedDatabaseOpener.openExisting.
+ * В 1.1.0 здесь был вызов JarvisDatabase.build(context) без ключа — зашифрованный
+ * файл читался как обычный SQLite, Android считал его повреждённым и создавал
+ * пустую базу. Теперь без ключа база не открывается и не создаётся вовсе:
+ * звонок и уведомление показываются в любом случае, а расписание решается по
+ * копии в защищённом хранилище устройства.
  */
 class JarvisAlarmReceiver : BroadcastReceiver() {
 
@@ -50,20 +58,24 @@ class JarvisAlarmReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
-                try {
-                    val database = JarvisDatabase.build(context)
+                val opened = EncryptedDatabaseOpener.openExisting(context)
+                if (opened == null) {
+                    // Ключ недоступен (до разблокировки) или базы ещё нет: базу не
+                    // открываем и не создаём, повторяемость решаем по копии расписания.
+                    SystemAlarmScheduler.rescheduleAfterFireFromCache(context, recordId)
+                } else {
                     try {
-                        val store = RoomLocalStore(database.dao())
+                        val store = RoomLocalStore(opened.database.dao())
                         val scheduler = SystemAlarmScheduler(context)
                         runBlocking { AlarmFiring.persist(recordId, store, scheduler) }
                     } finally {
-                        database.close()
+                        opened.database.close()
                     }
-                } catch (e: Exception) {
-                    // До разблокировки база недоступна: переставляем или снимаем
-                    // срабатывание по копии расписания в защищённом хранилище.
-                    SystemAlarmScheduler.rescheduleAfterFireFromCache(context, recordId)
                 }
+            } catch (e: Exception) {
+                // База не открылась: переставляем или снимаем срабатывание по копии
+                // расписания в защищённом хранилище устройства.
+                SystemAlarmScheduler.rescheduleAfterFireFromCache(context, recordId)
             } finally {
                 pending.finish()
             }
@@ -77,6 +89,11 @@ class JarvisAlarmReceiver : BroadcastReceiver() {
  * Запись уже удалена или действие уже выполнено — просто закрывает уведомление.
  * Кнопки звонящего будильника всегда останавливают звонок, даже если база
  * ещё закрыта до разблокировки.
+ *
+ * Блок 19: база открывается только с ключом и только через EncryptedDatabaseOpener.
+ * Если ключ недоступен, действие не выполняется и уведомление не гасится —
+ * владелец может повторить его после разблокировки. «Отключить» будильник
+ * снимается с расписания по копии в защищённом хранилище устройства.
  */
 class NotificationActionReceiver : BroadcastReceiver() {
 
@@ -93,28 +110,37 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
         if (tap.action == NotificationAction.ALARM_DISABLE || tap.action == NotificationAction.ALARM_SNOOZE) {
+            // Кнопку нажал владелец: звонок останавливаем сразу, база тут ни при чём.
             AlarmRingService.stop(context)
         }
         val pending = goAsync()
         Thread {
+            var applied = false
             try {
-                try {
-                    val database = JarvisDatabase.build(context)
+                val opened = EncryptedDatabaseOpener.openExisting(context)
+                if (opened != null) {
                     try {
-                        val store = RoomLocalStore(database.dao())
+                        val store = RoomLocalStore(opened.database.dao())
                         val scheduler = SystemAlarmScheduler(context)
-                        runBlocking {
+                        val result = runBlocking {
                             NotificationActions(store, scheduler).perform(tap.action, tap.recordId)
                         }
+                        applied = result != NotificationActionResult.FAILED
                     } finally {
-                        database.close()
+                        opened.database.close()
                     }
-                } catch (e: Exception) {
-                    // До разблокировки база недоступна: звонок уже остановлен,
-                    // а состояние разового будильника синхронизирует BootReceiver.
+                } else if (tap.action == NotificationAction.ALARM_DISABLE) {
+                    // Ключ недоступен: базу не открываем и не создаём. Будильник
+                    // снимаем с расписания по копии в защищённом хранилище;
+                    // состояние разового будильника синхронизирует BootReceiver
+                    // после разблокировки.
+                    SystemAlarmScheduler.disableFromCache(context, tap.recordId)
+                    applied = true
                 }
+            } catch (e: Exception) {
+                applied = false
             } finally {
-                if (hasNotification) manager?.cancel(notificationId)
+                if (hasNotification && applied) manager?.cancel(notificationId)
                 pending.finish()
             }
         }.start()
@@ -127,6 +153,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
  * ещё закрыта, поэтому будильники поднимаются из копии расписания в
  * защищённом хранилище устройства. BOOT_COMPLETED после разблокировки
  * восстанавливает всё из базы и попутно выключает просроченные разовые.
+ *
+ * Блок 19: база открывается только через EncryptedDatabaseOpener.openExisting —
+ * без ключа она не открывается и не создаётся, расписание берётся из копии.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -138,13 +167,15 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val scheduler = SystemAlarmScheduler(context)
                 if (action == Intent.ACTION_LOCKED_BOOT_COMPLETED) {
+                    // До разблокировки ключ базы недоступен — только копия расписания.
                     restoreAlarmsFromCache(context, scheduler)
                 } else {
-                    try {
+                    val restored = try {
                         runBlocking { restoreFromDatabase(context, scheduler) }
                     } catch (e: Exception) {
-                        restoreAlarmsFromCache(context, scheduler)
+                        false
                     }
+                    if (!restored) restoreAlarmsFromCache(context, scheduler)
                 }
             } finally {
                 pending.finish()
@@ -164,10 +195,11 @@ class BootReceiver : BroadcastReceiver() {
         for (alarm in due) scheduler.scheduleAlarm(alarm)
     }
 
-    private suspend fun restoreFromDatabase(context: Context, scheduler: SystemAlarmScheduler) {
-        val database = JarvisDatabase.build(context)
+    /** true — расписание восстановлено из базы; false — база недоступна. */
+    private suspend fun restoreFromDatabase(context: Context, scheduler: SystemAlarmScheduler): Boolean {
+        val opened = EncryptedDatabaseOpener.openExisting(context) ?: return false
         try {
-            val store = RoomLocalStore(database.dao())
+            val store = RoomLocalStore(opened.database.dao())
             val now = LocalDateTime.now()
             // Просроченные разовые будильники (сработали, пока телефон был
             // выключен или до разблокировки) выключаем, чтобы не висели включёнными.
@@ -186,7 +218,8 @@ class BootReceiver : BroadcastReceiver() {
                 reminders = store.reminders().filter { !it.done },
             )
         } finally {
-            database.close()
+            opened.database.close()
         }
+        return true
     }
 }
