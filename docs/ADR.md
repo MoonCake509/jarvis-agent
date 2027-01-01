@@ -1068,3 +1068,97 @@ Telegram не подключён (ADR-036): `telegram.send_file` и `telegram.se
 
 **Последствия.** «Покажи напоминания» и «Покажи таймеры»/«Таймеры» показывают списки; «Громкость 50» и «Яркость 50» из шпаргалки работают, громкость подтверждается без ложной тревоги; повторный таймер не плодит дубли и отвечает «Уже сделал»; подтверждение удаления всех заметок во множественном числе; ограничение a11y после force-stop описано честно. Тесты: `NluAuditFixTest` (5: короткие и длинные фразы громкости/яркости, списки таймеров и напоминаний с сохранением «Таймер» → уточнение, «геозоны»/«Отложи»/«Отмени»), `LocalToolsTest` (+4: дубль таймера и `alreadyDone`, списки таймеров и напоминаний, `NoteDeleteTool.describe`), `SystemToolsTest` (+1: `volumeVerifyAcceptsSystemRounding` — ступени 7 и 15), `AuditFixAppTest` (5: списки в сквозном сценарии, повтор таймера → `Repeated` и журнал, «Удали все заметки» → «удалить все заметки», «Громкость 50»/«Яркость 50» и «…40» применяются).
 
+
+## ADR-093. Роль ассистента и плитка быстрых настроек
+
+**Контекст.** Блок 18, п. 1: в 1.0.8 голос запускался только из приложения и с виджета «Джарвис — микрофон» (ADR-083); долгое нажатие кнопки питания и плитка Quick Settings отсутствовали.
+
+**Решение.**
+- В манифест к `net.jarvis.agent.widget.VoiceCaptureActivity` добавлен intent-filter `android.intent.action.ASSIST` с категорией `DEFAULT`; активность стала `exported="true"` (иначе система не может открыть её по долгому нажатию кнопки питания). Отдельная `AssistActivity` не заводилась: системный вызов ассистента открывает тот же прозрачный захват, что и виджет, — один путь, та же логика `AssistantController.startListening()`. `android.app.action.VOICE_COMMAND` и `voiceInteractionSession` не добавлялись: для запуска захвата они не нужны.
+- Роль запрашивается через `RoleManager` (`assistant/AssistantRole.kt`): `available()` → `isRoleAvailable`, `held()` → `isRoleHeld`, `requestIntent()` → `createRequestRoleIntent("android.app.role.ASSISTANT")`, `currentAssistant()` читает `Settings.Secure "assistant"`. На устройствах без роли (или ниже Android 10) возвращается `null`, а настройки показывают честный текст `AssistantRoleText.UNAVAILABLE`: «На этом устройстве роль ассистента недоступна: выбери «Ассистент» в настройках системы вручную.» В настройках — секция «Ассистент и плитка» со статусом и кнопкой «Назначить ассистентом».
+- Плитка: `widget/JarvisTileService.kt` — `TileService` с `BIND_QUICK_SETTINGS_TILE` и action `android.service.quicksettings.action.QS_TILE`. `onClick()` запускает тот же `MicWidgetIntents.captureIntent`: на Android 14+ через `startActivityAndCollapse(PendingIntent)`, ниже — `startActivityAndCollapse(Intent)`. Состояние — чистая функция `JarvisTileState`: `LISTENING → STATE_ACTIVE`, `IDLE`/`ERROR → STATE_INACTIVE`; `onStartListening()` перечитывает `MicWidgetController.read(this).state` и обновляет `qsTile` (метка и `contentDescription` по состоянию).
+
+**Альтернативы.** Отдельная `AssistActivity` — второй путь захвата и дублирование логики; `voiceInteractionSession` — тяжелее и для запуска захвата не нужно; плитка, открывающая `MainActivity`, — лишний экран вместо голоса; плитка без привязки к состоянию виджета — не показывала бы, слушает ли агент.
+
+**Последствия.** Долгое нажатие кнопки питания и системный вызов ассистента открывают голосовой ввод; плитка показывает, идёт ли слушание, и запускает тот же захват. Один старый контракт-тест обновлён под новое решение: `MicWidgetContractTest.manifestDeclaresWidgetProviderAndCaptureActivity` ждал `exported="false"` у активности захвата — с intent-filter `ASSIST` это невозможно. Что не проверено: на эмуляторе роль не назначалась и плитка в шторку не добавлялась (это делается через UI или `cmd role add-role-holder`) — записано в REPORT-18; на Honor может потребоваться ручной выбор «Ассистент по умолчанию» в настройках системы. Тесты: `AssistantTileContractTest` (5: intent-filter ASSIST и категория DEFAULT; служба плитки с `BIND_QUICK_SETTINGS_TILE` и `QS_TILE`; плитка запускает тот же захват; `JarvisTileState` по состояниям; тексты `AssistantRoleText`).
+
+## ADR-094. Шифрование локальной базы (SQLCipher + AndroidKeyStore) и экспорта (AES-256-GCM)
+
+**Контекст.** Блок 18, п. 4: база Room лежала в приватной папке незашифрованной, экспорт — открытый ZIP с `jarvis-export.json` (SECURITY.md 1.0.8).
+
+**Решение.**
+- Ключ базы — 32 случайных байта (`DbKeyEnvelope.randomKey()`), зашифрованные ключом AES-256-GCM из `AndroidKeyStore` (алиас `jarvis-db-key`, `PURPOSE_ENCRYPT|DECRYPT`, GCM без паддинга). Сырой ключ в `SharedPreferences` не хранится: в `jarvis-db` лежит только обёртка `wrapped_db_key`; чужой ключ и подмена обёртки ловятся тегом GCM.
+- Открытие — `EncryptedDatabaseOpener.open()`; решение чистое (`DbFilePlan.plan`): файла нет → `CREATE_ENCRYPTED`; первые 16 байт совпадают с `SQLite format 3\0` → `MIGRATE_PLAINTEXT`; иначе → `OPEN_ENCRYPTED`. Room получает ключ через `SupportOpenHelperFactory` (`JarvisDatabase.build(context, passphrase)`).
+- Миграция незашифрованной базы: `PRAGMA wal_checkpoint(FULL)` на старой базе → копия `.plain` → новая зашифрованная `.new` → `ATTACH ... KEY ''` + `sqlcipher_export('main','plaintext')` → `PRAGMA user_version` → проверка, что заголовок нового файла не plaintext, и `PRAGMA integrity_check` → подмена файла с сохранением `.bak`. Если перенос или открытие не удались, прежняя база возвращается на место, а приложение открывает её незашифрованной и сообщает причину (`DatabaseSecurity.Plaintext(reason)`) — тихой потери данных нет.
+- Экспорт пишется только зашифрованным: `ExportEnvelope` («JRVX» + версия 2 + 12-байтный nonce + шифротекст с тегом 128 бит, AES-256-GCM), имя файла `*.jrvx`; `EncryptingExportSink` не пишет открытый ZIP, если шифрование не удалось. Старые незашифрованные ZIP определяются по сигнатуре `PK` и зашифрованными не считаются (не читаются). Ключ экспорта — тот же 32-байтный ключ базы (`AesGcmExportCipher`).
+
+**Альтернативы.** Хранить сырой ключ в `SharedPreferences` — ключ утекает вместе с файлом; шифровать экспорт паролем, который спрашивается каждый раз, — лишний ввод и риск забыть пароль; пересоздавать базу с нуля при миграции — потеря данных; читать старые открытые экспорты «с предупреждением» — оставленная лазейка для чтения открытых выгрузок.
+
+**Последствия.** Файл базы не читается как plaintext, экспорт — зашифрованный контейнер `.jrvx`; неверный ключ, подмена и обрезка ловятся тегом GCM. Что не проверено: миграция существующей базы и открытие зашифрованной на устройстве не выполнялись (нужен запуск приложения поверх 1.0.8) — записано в REPORT-18. Тесты: `DbCryptoTest` (4: заголовок plaintext распознаётся; план по состоянию файла; обёртка ключа round-trip; чужой ключ и подмена обёртки отклоняются), `ExportEnvelopeTest` (6: контейнер round-trip; два экспорта одного содержимого различаются; подмена/обрезка/чужой ключ/старый ZIP отклоняются; `EncryptingExportSink` пишет `.jrvx` и `verify` его расшифровывает; без шифра остаётся открытый ZIP; подменённый файл не проходит `verify`).
+
+## ADR-095. R8 в релизной сборке по умолчанию и только 64-битные ABI
+
+**Контекст.** Блок 18, п. 5: `minifyRelease` был выключен по умолчанию (включался флагом `-Pjarvis.minify=true`), keep-правил не было; после подключения TDLib и TinyASR в APK попадали все ABI.
+
+**Решение.**
+- `app/build.gradle.kts`: `isMinifyEnabled = minifyRelease`, `isShrinkResources = minifyRelease`, где `minifyRelease = providers.gradleProperty("jarvis.minify").map { it.toBoolean() }.getOrElse(true)` — по умолчанию включено, отключается только явным `-Pjarvis.minify=false`. `proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`.
+- `app/proguard-rules.pro`: keep для `net.jarvis.agent.voice.tinyasr.TinyAsrNative` (регистрация в `JNI_OnLoad` по именам), `org.drinkless.tdlib.**`, `net.zetetic.database.**` (+ `dontwarn`), Room (`* extends RoomDatabase`, `@Entity`, `@Dao`), `androidx.health.connect.client.**`, `-keepattributes SourceFile,LineNumberTable`. Виджет, плитка и сервисы объявлены в манифесте — их правила добавляет AGP.
+- ABI: `ndk { abiFilters += listOf("arm64-v8a", "x86_64") }` — TDLib и TinyASR есть только под 64-битные ABI; 32-битные `armeabi-v7a`/`x86` из APK убраны.
+
+**Альтернативы.** Оставить минификацию выключенной — релиз без сжатия и без проверки keep-правил; включать только флагом — «релиз по умолчанию» остался бы непроверенным; собирать все четыре ABI — +20–25 МБ на ABI без пользы; отказаться от R8 из-за риска — пункт остался бы не закрыт.
+
+**Последствия.** Релизный APK собирается с R8 и сжатием ресурсов; отладочная сборка не минифицируется, тесты от минификации не зависят. Размер: TDLib добавляет около 20,9 МБ (arm64-v8a) и 25,1 МБ (x86_64) нативного кода на ABI — оценка брифа «+1–2 МБ на ABI» относится только к TinyASR и к TDLib неприменима; релизный APK 1.1.0 — 67 892 430 байт против 21 625 378 у 1.0.8. Проверка: `:app:assembleRelease` (BUILD SUCCESSFUL, `minifyReleaseWithR8`, `mapping.txt`), `aapt2 dump badging` (versionCode 16, versionName 1.1.0) и `apksigner verify` (тот же CN=Jarvis Release) — результаты в RELEASE-NOTES и REPORT-18.
+
+## ADR-096. TinyASR: офлайн-распознавание через нативную библиотеку и модели по models.json
+
+**Контекст.** Блок 18, п. 2: в 1.0.8 распознавание было только системным (`SpeechRecognizer`, ADR-017). Библиотека TinyASR — Rust (исходники `https://github.com/dkaraush/tinyasr`, C API), модели на HuggingFace `TelegramMessenger/TinyASR`: речевая около 33 МиБ, `silero-vad` около 2 МиБ.
+
+**Решение.**
+- Модуль `voice`: нативная библиотека `libjarvis_asr.so` (prebuilt `libtinyasr.a` под `arm64-v8a` и `x86_64`, подключение через CMake/NDK; сценарий пересборки — `scripts/build-tinyasr.ps1`), JNI-мост `TinyAsrNative` (`available`, `version`, `loadModels`, `langCount`/`lang`, `chunkMs`, `sessionNew`/`sessionPush`/`sessionFinish`/`sessionFree`, `freeModels`), обёртки `TinyAsrEngine`/`TinyAsrSession`, разбор JSON-событий `TinyAsrEvents`, распознаватель `TinyAsrRecognizer` с микрофоном `MicrophoneAudio` — всё за существующим интерфейсом `SpeechToText`.
+- Модели в APK не кладутся: `TinyAsrModelStore` читает `models.json` с HuggingFace, выбирает запись по правилу из INTEGRATION.md (максимальная `version` ≤ версии библиотеки), скачивает `.gz` с распаковкой в `filesDir/tinyasr` и рядом пишет `models.properties` (имя файла на код языка, ссылка и версия файла). Файл с версией выше версии библиотеки не используется — после отката библиотеки старая модель не загрузится. Язык — `ru` (модель en-ru-uk покрывает en, ru и uk); `silero-vad` обязателен.
+- Выбор движка — настройка «Распознавание речи»: «Системное распознавание» или «TinyASR: офлайн, без сети»; кнопка «Скачать модель» и прогресс текстом. `TinyAsrLauncher` отдаёт `UnavailableSpeechToText` с причиной, если нативной библиотеки нет, модель не скачана или не загрузилась. Самопроверка (отладочный вход `jarvis_tinyasr`) сообщает каждую ступень: версия библиотеки → модель → сессия → секунда тишины (число событий).
+
+**Альтернативы.** Класть модель в APK — +33 МиБ к каждой установке и невозможность обновить модель без новой версии приложения; собирать TinyASR из исходников прямо на сервере сборки — Rust там не установлен, а prebuilt-библиотека уже лежит в модуле; распознавание только системным движком — зависимость от сети и чужого движка.
+
+**Последствия.** Офлайн-распознавание доступно после скачивания модели; без модели и без библиотеки работает системное распознавание, отказ честный. Что не проверено: на эмуляторе модель скачать не удалось (в эмуляторе нет DNS: «не удалось получить список моделей: нет сети или чужой формат»), поэтому загрузка модели и «тишина» на устройстве не подтверждены — записано в REPORT-18. Тесты: `TinyAsrModelsTest`, `TinyAsrEventsTest`, `SpeechEngineTest` (разбор `models.json` и правило версий, разбор событий, выбор движка).
+
+## ADR-097. TDLib: вход по номеру, коду и паролю, реальные инструменты telegram.*
+
+**Контекст.** Блок 18, п. 3: модуль `telegram` отвечал «Telegram не подключён» на все команды; AAR `io.github.tdlib-android:core:0.1.7` (BSL-1.0) не был подключён.
+
+**Решение.**
+- Зависимость `api(libs.tdlib.core)` в модуле `telegram`; клиент — `org.drinkless.tdlib.Client` (`Client.create` + `send`).
+- Сеанс — `TdLibSession`: база в `filesDir/tdlib`, файлы в `filesDir/tdlib-files`; при создании отправляет `setTdlibParameters` и запрашивает состояние авторизации; шаги — `TelegramAuthStep` (`NONE`, `PHONE`, `CODE`, `PASSWORD`, `READY`, `CLOSED`, `LOGGING_OUT`) из `TdApi.AuthorizationState`, подсказка пароля — `passwordHint`. `submit(value)` отправляет то, что ждёт текущий шаг; `revoke()` — `logOut` (отзыв сеанса), `close()` — `Close`.
+- `api_id`/`api_hash` — только в настройках телефона, в APK их нет; `TelegramKeys` проверяет формат (api_id — целое положительное число, api_hash — 32 шестнадцатеричных символа), и без валидных ключей сеанс не создаётся. Экран «Telegram: вход» показывает шаг, подсказку и последнюю ошибку библиотеки; поля `api_id`/`api_hash` с кнопкой «Сохранить ключи», поле шага (номер, код, пароль) с кнопкой «Отправить» и кнопка «Отозвать сеанс» после входа.
+- Инструменты `telegram.*` регистрируются один раз через `TelegramClientRouter { gateway.client() }`; пока сеанса нет, офлайн-клиент отвечает `TelegramResult.NotConnected` — команды честно говорят «Telegram не подключён». Прокси и обходы блокировок не добавлялись: TDLib ходит к DC напрямую, как официальный клиент.
+
+**Альтернативы.** Хранить `api_id`/`api_hash` в APK — ключи приложения утекают вместе с APK; поднимать MTProto-прокси — это про блокировки, а не про TDLib, и обходов мы не добавляем; регистрировать инструменты заново после входа — дублирование и риск двойной регистрации.
+
+**Последствия.** После входа команды `telegram.*` работают с реальным аккаунтом; без ключей и без сеанса — честный отказ. Что не проверено: на эмуляторе экран входа не открывался, код на реальный номер не отправлялся (нужен номер владельца) — записано в REPORT-18. Тесты: 7 наборов / 78 тестов — `TdLibRequestsTest` (8), `TdLibTelegramClientTest` (8), `TelegramAuthTest` (4), `TelegramClientRouterTest` (3), `TelegramKeysTest` (6), `TelegramStage3ToolsTest` (22), `TelegramToolsTest` (27).
+
+## ADR-098. Health Connect: отдельный модуль, четыре инструмента и честный отказ
+
+**Контекст.** Блок 18, п. 6: данных о здоровье на телефоне не было, зависимости `androidx.health.connect:connect-client` в проекте не было. Стабильная версия `1.1.0` требует AGP не ниже 8.9.1 и `compileSdk` не ниже 36 (в проекте AGP 8.7.3 и `compileSdk` 35).
+
+**Решение.**
+- Модуль `:health` с `api(libs.androidx.health.connect.client)`; версия — `1.1.0-beta01` (последняя совместимая: `minCompileSdk=35`, `minAndroidGradlePluginVersion=8.6.0`). Обновление AGP и `compileSdk` ради стабильной `1.1.0` не делалось — это отдельное решение с риском для всего проекта.
+- Источник — `HealthConnectSource` за интерфейсом `HealthSource`: статус (`READY`, `NO_PERMISSIONS`, `UPDATE_REQUIRED`, `NOT_INSTALLED`) по `HealthConnectClient.getSdkStatus`, кэш выданных разрешений через `permissionController.getGrantedPermissions()`; чтение — `readRecords(ReadRecordsRequest(...))` за сегодня (шаги, калории, пульс) и за последние 36 часов (сон). Имена разрешений берём через `HealthPermission.getReadPermission(Record::class)`: строковые константы `READ_*` в этой версии библиотеки внутренние.
+- Инструменты `health.steps_today`, `health.calories_today`, `health.sleep_last`, `health.heart_rate_today` — уровень 0, офлайн, `ToolCategory.HEALTH`, `allowedWhenLocked = false`; отказ источника превращается в честный ответ (`not_available` / `not_permitted` / `failed`).
+- В настройках — секция «Health Connect» со статусом и кнопкой «Разрешить Health Connect»; запрос — `PermissionController.createRequestPermissionResultContract()`; если Health Connect не установлен, запрос не отправляется, а в лог пишется причина.
+
+**Альтернативы.** Обновить AGP до 8.9.1 и `compileSdk` до 36 ради стабильной `connect-client:1.1.0` — риск для всего проекта и новая платформа SDK на сервере сборки; читать данные здоровья только с сервера — они и так приходят импортом, но не с телефона; просить все разрешения Health Connect — лишние доступы.
+
+**Последствия.** Шаги, калории, сон и пульс читаются с телефона при установленном Health Connect и выданных разрешениях; иначе — честный отказ. Ограничение: голосовые правила NLU («Сколько шагов», «Как я спал», «Какой пульс») по-прежнему ведут в серверные инструменты `health.steps`/`health.sleep`/`health.pulse` (данные, загруженные импортом); новые инструменты телефона доступны в реестре и в каталоге инструментов для модели. Что не проверено: на эмуляторе Health Connect не установлен, поэтому проверены только сборка, тесты и честный отказ; реальное чтение данных — на телефоне владельца. Тесты: `HealthSummaryTest` (5), `HealthToolsTest` (6).
+
+## ADR-099. Развёртывание сервера на VPS: Docker Compose или systemd + Caddy; десктоп-клиент не делаем
+
+**Контекст.** Блок 18, п. 7: у `server/` не было готового способа развернуть его на VPS с TLS; десктоп-клиент числился отложенным.
+
+**Решение.**
+- Каталог `deploy/`: `Dockerfile` (python:3.12-slim, `fonts-dejavu-core`, зависимости из `server/requirements.txt`, `JARVIS_HOST=0.0.0.0`, `JARVIS_PORT=8150`, `JARVIS_DB=/data/jarvis.db`, запуск `python -m jarvis_server`), `docker-compose.yml` (сервисы `jarvis` и `caddy`, тома `jarvis-data`/`caddy-data`/`caddy-config`, секреты из `deploy/.env`), `Caddyfile` (TLS Let's Encrypt, `reverse_proxy jarvis:8150`, HSTS и заголовки безопасности), `jarvis-server.service` (systemd-юнит для варианта без Docker), `.env.example` (переменные без секретов), `.gitignore` (`.env`) и `README.md` с двумя вариантами и проверкой после запуска.
+- TLS делает Caddy (сертификаты выпускаются автоматически); конфига nginx нет — он не нужен.
+- Десктоп-клиент не делаем: для компьютера есть веб-клиент `/web/*`. Решение записано здесь и в `deploy/README.md`.
+
+**Альтернативы.** nginx вместо Caddy — второй конфиг без автоматических сертификатов; только systemd без Docker — меньше зависимостей, но ручная установка; писать десктоп-клиент — дублирование веб-клиента.
+
+**Последствия.** Развёртывание описано и готово к проверке на своём VPS. Что не проверено: `docker build` и `docker compose up` не выполнялись — на сервере сборки Docker CLI есть, но daemon не запущен; `deploy/README.md` прямо говорит, что это инструкция, а не отчёт о проверке.
