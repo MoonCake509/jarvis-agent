@@ -1,0 +1,51 @@
+# Сервер Jarvis + TLS через Caddy (блок 18, пункт 7).
+# Секреты — в deploy/.env (в репозиторий не попадает, см. deploy/.gitignore).
+services:
+  jarvis:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: jarvis-server:1.1.0
+    restart: unless-stopped
+    environment:
+      JARVIS_HOST: "0.0.0.0"
+      JARVIS_PORT: "8150"
+      JARVIS_DB: "/data/jarvis.db"
+      JARVIS_TOKEN: "${JARVIS_TOKEN}"
+      JARVIS_BACKUP_KEY: "${JARVIS_BACKUP_KEY}"
+      JARVIS_IMAP_HOST: "${JARVIS_IMAP_HOST:-}"
+      JARVIS_IMAP_PORT: "${JARVIS_IMAP_PORT:-993}"
+      JARVIS_IMAP_SSL: "${JARVIS_IMAP_SSL:-true}"
+      JARVIS_IMAP_USER: "${JARVIS_IMAP_USER:-}"
+      JARVIS_IMAP_PASSWORD: "${JARVIS_IMAP_PASSWORD:-}"
+      JARVIS_IMAP_FOLDER: "${JARVIS_IMAP_FOLDER:-INBOX}"
+      JARVIS_SMTP_HOST: "${JARVIS_SMTP_HOST:-}"
+      JARVIS_SMTP_PORT: "${JARVIS_SMTP_PORT:-465}"
+      JARVIS_SMTP_SSL: "${JARVIS_SMTP_SSL:-true}"
+      JARVIS_SMTP_USER: "${JARVIS_SMTP_USER:-}"
+      JARVIS_SMTP_PASSWORD: "${JARVIS_SMTP_PASSWORD:-}"
+      JARVIS_PDF_FONT: "${JARVIS_PDF_FONT:-}"
+    volumes:
+      - jarvis-data:/data
+    expose:
+      - "8150"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      JARVIS_DOMAIN: "${JARVIS_DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - jarvis
+
+volumes:
+  jarvis-data:
+  caddy-data:
+  caddy-config:

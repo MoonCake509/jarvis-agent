@@ -1,0 +1,14 @@
+# TLS на автоматических сертификатах Let's Encrypt (блок 18, пункт 7).
+# Домен приходит из переменной окружения JARVIS_DOMAIN (см. deploy/.env).
+{$JARVIS_DOMAIN} {
+    encode zstd gzip
+
+    reverse_proxy jarvis:8150
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+    }
+}

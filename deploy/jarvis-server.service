@@ -1,0 +1,17 @@
+[Unit]
+Description=Jarvis Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jarvis
+Group=jarvis
+WorkingDirectory=/opt/jarvis/server
+EnvironmentFile=/etc/jarvis/server.env
+ExecStart=/opt/jarvis/venv/bin/python -m jarvis_server
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
