@@ -41,6 +41,11 @@ jobs:
       - name: JVM-тесты
         run: gradle test --console=plain
 
+      # Блок 21 (M6): инструментальные тесты компилируются на каждом пуше,
+      # даже когда эмулятор не поднимается.
+      - name: Сборка instrumented-тестов
+        run: gradle :app:assembleDebugAndroidTest --console=plain
+
       - name: Lint
         run: gradle :app:lint --console=plain
 
@@ -75,13 +80,17 @@ jobs:
         working-directory: server
         run: python -m pytest -p no:cacheprovider
 
-  # Instrumented-тесты: сценарий «будильник не стирает зашифрованную базу».
-  # На каждый push не запускаются — эмулятор поднимается долго; обязательный
-  # прогон — на сервере сборки, здесь — по ручному запуску (workflow_dispatch).
+  # Instrumented-тесты на эмуляторе (блок 21, M6): сценарий «будильник не
+  # стирает зашифрованную базу», миграция будильников 3 → 4, api_hash в
+  # Keystore, инициатор голосового захвата. На каждый push не запускаются —
+  # эмулятор поднимается долго; обязательный прогон — на сервере сборки,
+  # здесь — по ручному запуску (workflow_dispatch). Падение job считается
+  # падением прогона: continue-on-error не ставим.
   instrumented:
     name: Android — instrumented-тесты на эмуляторе
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    continue-on-error: false
     if: github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v4

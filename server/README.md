@@ -42,9 +42,11 @@ python3.12 -m venv .venv
 | `JARVIS_TOKEN` | — | Bearer-токен; если не задан, создаётся `data/token.txt` и печатается подсказка |
 | `JARVIS_DB` | `data/jarvis.db` | путь к файлу SQLite |
 | `JARVIS_BACKUP_KEY` | — | ключ шифрования резервных копий (если задан — архивы шифруются) |
-| `JARVIS_TRUSTED_PROXIES` | `127.0.0.1,::1,172.16.0.0/12` | адреса и сети прокси, от которых веб-клиент верит `X-Forwarded-For` (блок 20); остальным заголовок не учитывается |
+| `JARVIS_TRUSTED_PROXIES` | `127.0.0.1,::1` | адреса и сети прокси, от которых веб-клиент верит `X-Forwarded-For` и `X-Forwarded-Proto` (блок 20; блок 21 — по умолчанию только петля, вся сеть Docker `172.16.0.0/12` больше не доверенная); остальным заголовок не учитывается. В `deploy/docker-compose.yml` к петле добавлен статический адрес Caddy |
 | `JARVIS_IMAP_HOST`, `JARVIS_IMAP_PORT` (993), `JARVIS_IMAP_SSL` (true), `JARVIS_IMAP_USER`, `JARVIS_IMAP_PASSWORD`, `JARVIS_IMAP_FOLDER` (INBOX) | — | чтение почты по IMAP; без них раздел `/mail/*` отвечает 503 `not_configured` |
 | `JARVIS_SMTP_HOST`, `JARVIS_SMTP_PORT` (465), `JARVIS_SMTP_SSL` (true), `JARVIS_SMTP_USER`, `JARVIS_SMTP_PASSWORD` | — | отправка почты; без них `/mail/send` и `/mail/messages/{id}/reply` отвечают 503 |
+| `JARVIS_SMTP_ALLOW_CLEARTEXT` | `false` | разрешить отправку письма открытым текстом, если `STARTTLS` не удался (блок 21, H3); по умолчанию отказ `STARTTLS` — это отказ от отправки |
+| `JARVIS_COOKIE_SECURE` | `auto` | флаг `Secure` сессионной cookie веб-клиента (блок 21, M1): `auto` — по схеме запроса или по `X-Forwarded-Proto: https` от доверенного прокси; `true`/`false` — безусловно |
 | `JARVIS_PDF_FONT` | — | путь к TTF-шрифту для PDF (иначе ищутся Arial/DejaVuSans) |
 
 Файлы данных (`data/`) и `.venv/` в репозиторий не попадают (см. `.gitignore`).

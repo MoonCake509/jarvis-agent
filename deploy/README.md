@@ -22,9 +22,18 @@ docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml logs -f jarvis
 ```
 
-Сборка идёт из корня репозитория (`context: ..`), образ `jarvis-server:1.1.0`.
+Сборка идёт из корня репозитория (`context: ..`), образ `jarvis-server:1.1.3`.
 Данные — в именованном томе `jarvis-data`: `/data/jarvis.db`, `/data/backups`,
 `/data/token.txt` (если `JARVIS_TOKEN` не задан, сервер создаёт токен сам).
+
+Блок 21 (M2): порт 8150 наружу **не публикуется** — у `jarvis` только `expose`,
+снаружи отвечает Caddy. Оба контейнера сидят во внутренней сети
+`jarvis-internal` (`172.28.0.0/24`) со статическими адресами: Caddy —
+`172.28.0.10`, сервер — `172.28.0.20`. Заголовкам `X-Forwarded-For` и
+`X-Forwarded-Proto` сервер верит только от Caddy, поэтому в
+`JARVIS_TRUSTED_PROXIES` по умолчанию указан один его адрес, а не вся сеть
+Docker. Если подсеть `172.28.0.0/24` уже занята на вашем VPS, поменяйте её в
+`deploy/docker-compose.yml` и в `JARVIS_TRUSTED_PROXIES`.
 
 ## Вариант B: systemd + Caddy на хосте
 
@@ -53,7 +62,9 @@ sudo systemctl enable --now jarvis-server
 | `JARVIS_BACKUP_KEY` | — | ключ шифрования резервных копий (ADR-085) |
 | `JARVIS_IMAP_*`, `JARVIS_SMTP_*` | — | почта; без них `/mail/*` отвечает 503 |
 | `JARVIS_PDF_FONT` | — | TTF-шрифт для PDF; иначе ищутся Arial/DejaVuSans |
-| `JARVIS_TRUSTED_PROXIES` | `127.0.0.1,::1,172.16.0.0/12` | сети, от которых веб-клиент верит `X-Forwarded-For` (блок 20): Caddy добавляет заголовок сам, и лимит входа считается по реальному посетителю, а не по адресу прокси |
+| `JARVIS_TRUSTED_PROXIES` | `127.0.0.1,::1` | сети, от которых веб-клиент верит `X-Forwarded-For` и `X-Forwarded-Proto` (блок 20, блок 21): Caddy добавляет заголовки сам, и лимит входа считается по реальному посетителю. В `docker-compose.yml` по умолчанию `127.0.0.1,::1,172.28.0.10` — только адрес Caddy; вся сеть Docker (`172.16.0.0/12`) больше не доверенная |
+| `JARVIS_COOKIE_SECURE` | `auto` | флаг `Secure` сессионной cookie веб-клиента (блок 21, M1): `auto` — по схеме запроса или по `X-Forwarded-Proto: https` от доверенного прокси; `true`/`false` — безусловно |
+| `JARVIS_SMTP_ALLOW_CLEARTEXT` | `false` | разрешить отправку письма открытым текстом, если `STARTTLS` не удался (блок 21, H3). По умолчанию отказ `STARTTLS` — это отказ от отправки |
 
 ## Проверка после запуска
 
