@@ -553,11 +553,17 @@ class FakeStt : SpeechToText {
         private set
 
     var starts = 0
+    var helds = 0
     var stops = 0
     var cancels = 0
 
     override fun start(language: String) {
         starts++
+        listening = true
+    }
+
+    override fun startHeld(language: String) {
+        helds++
         listening = true
     }
 

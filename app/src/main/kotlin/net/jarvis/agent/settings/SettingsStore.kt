@@ -7,7 +7,8 @@ data class LlmProviderEntry(val name: String, val baseUrl: String, val model: St
  * Настройки приложения: голос и громкость синтеза, режим подтверждений, папка экспорта,
  * шлюз LLM (адрес и модель), ключи Telegram, адрес сервера Jarvis, файл выписки,
  * синхронизация, умный дом и тихие часы.
- * Токены шлюза, сервера и умного дома лежат отдельно, в Keystore.
+ * Токены шлюза, сервера и умного дома лежат отдельно, в Keystore. Туда же
+ * перенесён api_hash Telegram (блок 21, M4): в настройках его больше нет.
  */
 data class AppSettings(
     val voice: String? = null,
@@ -18,7 +19,6 @@ data class AppSettings(
     val llmProvider: String? = null,
     val llmTimeoutMillis: Long = DEFAULT_LLM_TIMEOUT_MILLIS,
     val telegramApiId: String? = null,
-    val telegramApiHash: String? = null,
     /** Адрес сервера Jarvis, например https://jarvis.example.com или http://jarvis.local:8150. */
     val serverBaseUrl: String? = null,
     /** Файл выписки банка, который владелец выбрал в настройках. */

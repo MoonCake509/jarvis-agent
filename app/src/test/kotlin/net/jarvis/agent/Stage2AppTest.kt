@@ -32,6 +32,7 @@ import net.jarvis.agent.settings.InMemorySettingsStore
 import net.jarvis.agent.settings.InMemoryTokenStore
 import net.jarvis.agent.settings.LlmProviderEntry
 import net.jarvis.agent.settings.SettingsController
+import net.jarvis.agent.settings.TelegramSecrets
 import net.jarvis.agent.telegram.TelegramChat
 import net.jarvis.agent.telegram.TelegramClient
 import net.jarvis.agent.telegram.TelegramMessage
@@ -630,15 +631,23 @@ class Stage2AppTest {
         assertTrue(controller.state().llmConfigured)
     }
 
+    /** Блок 21 (M4): api_id — в настройках, api_hash — в Keystore. */
     @Test
-    fun telegramKeysAreStoredInSettings() {
+    fun telegramApiHashGoesToKeystoreAndApiIdStaysInSettings() {
         val store = InMemorySettingsStore()
+        val hashes = InMemoryTokenStore()
         val rig = Rig()
-        val controller = SettingsController(store, FakeVoiceSettings(), GateConfig(), rig.harness.registry)
+        val controller = SettingsController(
+            store,
+            FakeVoiceSettings(),
+            GateConfig(),
+            rig.harness.registry,
+            telegramSecrets = TelegramSecrets(hashes),
+        )
 
         controller.saveTelegramKeys("12345", "hash")
 
         assertEquals("12345", store.load().telegramApiId)
-        assertEquals("hash", store.load().telegramApiHash)
+        assertEquals("hash", hashes.token())
     }
 }

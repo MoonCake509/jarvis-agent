@@ -59,7 +59,35 @@ class Gate(
     private val config: GateConfig = GateConfig(),
 ) {
 
-    suspend fun decide(intent: Intent, device: DeviceState): GateDecision {
+    suspend fun decide(intent: Intent, device: DeviceState): GateDecision =
+        decideInternal(intent, device, levelFloor = null, explicitYes = false, promptPrefix = null)
+
+    /**
+     * Обратное действие «отмени последнее» (блок 21, B1). Проверки те же, что у
+     * команды: инструмент, уверенность, аргументы, уточнение, блокировка экрана
+     * и офлайн. Уровень — не ниже уровня исходного действия, а подтверждение
+     * уровня 2 и 3 всегда явным «да»: по тишине отмена не выполняется.
+     */
+    suspend fun decideInverse(
+        intent: Intent,
+        device: DeviceState,
+        originalLevel: Int,
+        originalPhrase: String,
+    ): GateDecision = decideInternal(
+        intent,
+        device,
+        levelFloor = originalLevel,
+        explicitYes = true,
+        promptPrefix = "Отменить «" + originalPhrase + "»: ",
+    )
+
+    private suspend fun decideInternal(
+        intent: Intent,
+        device: DeviceState,
+        levelFloor: Int?,
+        explicitYes: Boolean,
+        promptPrefix: String?,
+    ): GateDecision {
         val tool = registry.byId(intent.toolId)
             ?: return GateDecision.AskAgain(AskReason.UNKNOWN_TOOL, "Не понял команду. Повтори, пожалуйста.")
 
@@ -96,7 +124,7 @@ class Gate(
             return GateDecision.Refuse(RefuseReason.NEEDS_NETWORK, "Без сети эта команда не работает.")
         }
 
-        val raw = tool.spec.level(intent.args, device).coerceIn(0, 3)
+        val raw = maxOf(tool.spec.level(intent.args, device), levelFloor ?: 0).coerceIn(0, 3)
         val level = if (config.strict && raw == 1 && !tool.spec.exemptFromStrict) 2 else raw
         JarvisLog.d("gate", intent.toolId + ": уровень " + raw + (if (level != raw) " → строгий режим: " + level else ""))
         val description = tool.describe(intent.args)
@@ -115,9 +143,9 @@ class Gate(
             )
         }
 
-        return when (level) {
-            0, 1 -> GateDecision.Act(tool, level)
-            2 -> GateDecision.Confirm(
+        return when {
+            level <= 1 -> GateDecision.Act(tool, level)
+            level == 2 && !explicitYes -> GateDecision.Confirm(
                 tool,
                 ConfirmationRequest(
                     toolId = tool.spec.id,
@@ -135,7 +163,7 @@ class Gate(
                     args = intent.args,
                     level = level,
                     mode = ConfirmMode.YES,
-                    prompt = "Прочитаю: " + description + ". Скажи «да», если всё верно.",
+                    prompt = (promptPrefix ?: "Прочитаю: ") + description + ". Скажи «да», если всё верно.",
                     windowMillis = config.yesWindowMillis,
                 ),
             )

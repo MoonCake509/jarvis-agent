@@ -3,16 +3,21 @@ package net.jarvis.agent.telegram
 import android.content.Context
 import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.settings.SettingsStore
+import net.jarvis.agent.settings.TelegramSecrets
 
 /**
  * Сеанс Telegram в приложении (блок 18, пункт 3). Библиотека TDLib запускается,
  * когда в настройках есть api_id и api_hash; пока сеанс не авторизован,
  * инструменты telegram.* отвечают «Telegram не подключён».
  *
- * Сеанс и база TDLib лежат только в приватной папке приложения, ключи — в
- * настройках телефона, в APK их нет.
+ * Сеанс и база TDLib лежат только в приватной папке приложения, в APK ключей
+ * нет: api_id — в настройках телефона, api_hash — в Keystore (блок 21, M4).
  */
-class TelegramGateway(context: Context, private val settings: SettingsStore) {
+class TelegramGateway(
+    context: Context,
+    private val settings: SettingsStore,
+    private val secrets: TelegramSecrets,
+) {
 
     private val appContext = context.applicationContext
     private val files = MediaStoreFileSource(appContext)
@@ -30,10 +35,10 @@ class TelegramGateway(context: Context, private val settings: SettingsStore) {
     /** Клиент для инструментов: без ключей и сеанса — честный отказ. */
     fun client(): TelegramClient = active
 
-    /** Ключи приложения из настроек: api_id и api_hash. */
+    /** Ключи приложения: api_id из настроек, api_hash из Keystore. */
     fun keys(): Pair<String, String> {
         val saved = settings.load()
-        return saved.telegramApiId.orEmpty() to saved.telegramApiHash.orEmpty()
+        return saved.telegramApiId.orEmpty() to secrets.apiHash()
     }
 
     /** Шаг входа: что сейчас спрашивает библиотека. */
@@ -78,9 +83,8 @@ class TelegramGateway(context: Context, private val settings: SettingsStore) {
     fun saveKeys(apiId: String, apiHash: String): String? {
         val problem = TelegramKeys.problem(apiId, apiHash)
         if (problem != null) return problem
-        settings.save(
-            settings.load().copy(telegramApiId = apiId.trim(), telegramApiHash = apiHash.trim()),
-        )
+        settings.save(settings.load().copy(telegramApiId = apiId.trim()))
+        secrets.saveApiHash(apiHash.trim())
         val previous = session
         session = null
         active = offline
@@ -100,7 +104,7 @@ class TelegramGateway(context: Context, private val settings: SettingsStore) {
         }
         val saved = settings.load()
         val apiId = TelegramKeys.apiIdOrNull(saved.telegramApiId) ?: return null
-        val apiHash = saved.telegramApiHash?.trim().orEmpty()
+        val apiHash = secrets.apiHash()
         if (apiHash.isEmpty()) return null
         return try {
             val created = TdLibSession(appContext, apiId, apiHash)

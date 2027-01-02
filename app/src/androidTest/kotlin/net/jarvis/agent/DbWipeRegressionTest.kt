@@ -22,8 +22,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.io.File
 import java.time.LocalDate
 
@@ -34,14 +36,20 @@ import java.time.LocalDate
  * открывали базу без ключа, и Android создавал пустую.
  */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class DbWipeRegressionTest {
 
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     private fun dbFile(): File = context.getDatabasePath(JarvisDatabase.DB_NAME)
 
+    /**
+     * Ожидание состояния. Запас большой: приёмник открывает зашифрованную базу
+     * через AndroidKeyStore и SQLCipher, и под нагрузкой эмулятора это занимает
+     * десятки секунд.
+     */
     private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 20_000L
+        val deadline = System.currentTimeMillis() + 90_000L
         while (System.currentTimeMillis() < deadline) {
             if (runCatching(condition).getOrDefault(false)) return
             Thread.sleep(200L)
@@ -93,6 +101,7 @@ class DbWipeRegressionTest {
                     dateEpochDay = LocalDate.now().toEpochDay(),
                     skipEpochDay = null,
                     createdAtMillis = System.currentTimeMillis(),
+                    oneShot = false,
                 ),
             )
         }
@@ -182,6 +191,11 @@ class DbWipeRegressionTest {
      * рассылка, из приложения её отправить нельзя, поэтому её шлёт adb
      * (проверка на эмуляторе описана в REPORT-19). Первый запуск ставит маркер,
      * второй — проверяет, что маркер и шифрование на месте.
+     *
+     * Порядок методов задан по имени (блок 21): на чистой установке маркера ещё
+     * нет, и проверка «пережил» обязана идти после вставки. Внутри одного прогона
+     * она всё равно проверяет главное — база цела после срабатывания будильника
+     * и открытия приёмником.
      */
     @Test
     fun bootScenarioMarkerIsInserted() {

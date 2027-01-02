@@ -3,7 +3,6 @@ package net.jarvis.agent.assistant
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import net.jarvis.agent.settings.AssistantRoleStatus
 
@@ -16,10 +15,9 @@ object AssistantRole {
 
     const val ROLE_ASSISTANT = "android.app.role.ASSISTANT"
 
-    private fun manager(context: Context): RoleManager? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-        return context.getSystemService(RoleManager::class.java)
-    }
+    /** Роль есть с Android 10, а минимальная версия приложения — 30: проверять версию не нужно. */
+    private fun manager(context: Context): RoleManager? =
+        context.getSystemService(RoleManager::class.java)
 
     fun available(context: Context): Boolean {
         val role = manager(context) ?: return false

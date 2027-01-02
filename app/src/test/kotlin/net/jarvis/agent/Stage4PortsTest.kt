@@ -56,7 +56,10 @@ class Stage4PortsTest {
         assertTrue(note.createdAt.startsWith("2026-01-01"))
         val entry = items.first { it.kind == "journal" }
         assertEquals("journal-1", entry.clientId)
-        assertTrue(entry.text.contains("Сколько шагов сегодня"))
+        // Блок 21 (H1): текста фразы и результата в журнальной записи нет.
+        assertFalse(entry.text.contains("Сколько шагов сегодня"))
+        assertFalse(entry.text.contains("8 421"))
+        assertTrue(entry.text.contains("health.steps"))
     }
 
     @Test

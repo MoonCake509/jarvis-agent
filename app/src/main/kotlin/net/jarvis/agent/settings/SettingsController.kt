@@ -88,6 +88,8 @@ class SettingsController(
     private val telegramStatusText: () -> String = { "" },
     /** Статус Health Connect: по последним известным разрешениям. */
     private val healthStatusText: () -> String = { "" },
+    /** api_hash Telegram: в Keystore, не в настройках (блок 21, M4). */
+    private val telegramSecrets: TelegramSecrets? = null,
 ) {
 
     private var lastLlmError: String = ""
@@ -212,9 +214,10 @@ class SettingsController(
         tokens?.clear()
     }
 
-    /** Ключи Telegram: api_id и api_hash лежат в настройках, не в коде. */
+    /** Ключи Telegram: api_id — в настройках, api_hash — в Keystore (блок 21, M4). */
     fun saveTelegramKeys(apiId: String, apiHash: String) {
-        store.save(store.load().copy(telegramApiId = apiId.trim(), telegramApiHash = apiHash.trim()))
+        store.save(store.load().copy(telegramApiId = apiId.trim()))
+        telegramSecrets?.saveApiHash(apiHash.trim())
     }
 
     /**

@@ -256,10 +256,19 @@ class _PeerOverride:
         await self.app(scope, receive, send)
 
 
-def test_rate_limit_counts_real_client_behind_trusted_proxy(app):
+def _app_with(tmp_path, **kwargs):
+    """Приложение с явными настройками (блок 21: доверенные прокси по умолчанию сужены)."""
+    from jarvis_server.app import create_app
+    from jarvis_server.config import Settings
+
+    return create_app(Settings(token=TOKEN, db_path=tmp_path / "data" / "test.db", **kwargs))
+
+
+def test_rate_limit_counts_real_client_behind_trusted_proxy(tmp_path):
     """Разные X-Forwarded-For от доверенного прокси — разные счётчики."""
     from fastapi.testclient import TestClient
 
+    app = _app_with(tmp_path, trusted_proxies="172.16.0.0/12")
     with TestClient(_PeerOverride(app, ("172.18.0.2", 50000))) as proxy:
         for _ in range(10):
             r = proxy.post(
@@ -401,6 +410,136 @@ def test_client_ip_without_header_falls_back_to_peer():
     )
 
     assert web_auth.client_ip(request) == "172.18.0.2"
+
+
+# ---------- Блок 21 (M1): Secure за прокси; (M2): доверенные прокси ----------
+
+
+def test_cookie_secure_from_trusted_proxy_forwarded_proto(tmp_path):
+    """За TLS-терминацией cookie получает Secure по X-Forwarded-Proto от доверенного прокси."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(_PeerOverride(_app_with(tmp_path), ("127.0.0.1", 50000))) as proxy:
+        r = proxy.post(
+            "/web/login",
+            data={"token": TOKEN},
+            headers={"X-Forwarded-Proto": "https"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        cookie = r.headers.get("set-cookie", "")
+        assert "Secure" in cookie
+        assert "HttpOnly" in cookie
+        # Без заголовка прокси — как раньше, без Secure.
+        r = proxy.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+        assert "Secure" not in r.headers.get("set-cookie", "")
+
+
+def test_cookie_not_secure_from_untrusted_peer_forwarded_proto(tmp_path):
+    """Чужой адрес не может навязать Secure: заголовок от недоверенного пира не читается."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(_PeerOverride(_app_with(tmp_path), ("203.0.113.99", 50000))) as direct:
+        r = direct.post(
+            "/web/login",
+            data={"token": TOKEN},
+            headers={"X-Forwarded-Proto": "https"},
+            follow_redirects=False,
+        )
+        assert "Secure" not in r.headers.get("set-cookie", "")
+
+
+def test_cookie_secure_flag_forced(tmp_path):
+    from fastapi.testclient import TestClient
+
+    with TestClient(_app_with(tmp_path, cookie_secure="true")) as http_client:
+        r = http_client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+        assert "Secure" in r.headers.get("set-cookie", "")
+    with TestClient(_app_with(tmp_path, cookie_secure="false"), base_url="https://testserver") as https_client:
+        r = https_client.post("/web/login", data={"token": TOKEN}, follow_redirects=False)
+        assert "Secure" not in r.headers.get("set-cookie", "")
+
+
+def test_default_trusted_proxies_exclude_docker_network():
+    from jarvis_server import web_auth
+    from jarvis_server.config import DEFAULT_TRUSTED_PROXIES
+
+    assert DEFAULT_TRUSTED_PROXIES == "127.0.0.1,::1"
+    nets = web_auth.parse_trusted_proxies(DEFAULT_TRUSTED_PROXIES)
+    assert web_auth._is_trusted("127.0.0.1", nets) is True
+    assert web_auth._is_trusted("::1", nets) is True
+    assert web_auth._is_trusted("172.18.0.2", nets) is False
+
+
+def test_client_ip_ignores_garbage_in_forwarded_header():
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    def request(header):
+        return SimpleNamespace(
+            client=SimpleNamespace(host="172.18.0.2"),
+            headers={"x-forwarded-for": header},
+            app=SimpleNamespace(
+                state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies="172.16.0.0/12"))
+            ),
+        )
+
+    assert web_auth.client_ip(request("мусор, 203.0.113.10")) == "203.0.113.10"
+    assert web_auth.client_ip(request("не-адрес, 1.2.3")) == "172.18.0.2"
+    assert web_auth.client_ip(request("")) == "172.18.0.2"
+
+
+def test_forwarded_proto_only_from_trusted_proxy():
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    def request(peer, headers):
+        return SimpleNamespace(
+            client=SimpleNamespace(host=peer),
+            headers=headers,
+            app=SimpleNamespace(
+                state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies="127.0.0.1,::1"))
+            ),
+        )
+
+    assert web_auth.forwarded_proto(request("127.0.0.1", {"x-forwarded-proto": "https"})) == "https"
+    assert web_auth.forwarded_proto(request("127.0.0.1", {"x-forwarded-proto": "http"})) == "http"
+    assert web_auth.forwarded_proto(request("127.0.0.1", {"x-forwarded-proto": "https, https"})) == "https"
+    assert web_auth.forwarded_proto(request("127.0.0.1", {"x-forwarded-proto": "https, http"})) == "http"
+    assert web_auth.forwarded_proto(request("127.0.0.1", {})) is None
+    assert web_auth.forwarded_proto(request("127.0.0.1", {"x-forwarded-proto": "мусор"})) is None
+    assert web_auth.forwarded_proto(request("203.0.113.99", {"x-forwarded-proto": "https"})) is None
+
+
+def test_login_attempt_counters_are_thread_safe():
+    """Счётчики попыток входа не теряют записи при параллельных запросах."""
+    import threading
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.7"),
+        headers={},
+        app=app,
+    )
+
+    def worker():
+        for _ in range(50):
+            web_auth.register_failed_login(request, "petya")
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    attempts = web_auth.ensure_attempts(app)
+    assert len(attempts[("203.0.113.7", "petya")]) == 400
+    assert len(attempts[("203.0.113.7", None)]) == 400
 
 
 def test_cookie_flags_over_http_and_https(app):

@@ -1,6 +1,7 @@
 package net.jarvis.agent.tools.local.db
 
 import android.content.Context
+import net.jarvis.agent.core.JarvisLog
 import net.zetetic.database.DatabaseErrorHandler
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import java.io.File
@@ -75,6 +76,8 @@ object EncryptedDatabaseOpener {
             OpenedDatabase(JarvisDatabase.build(app, key), DatabaseSecurity.Encrypted, key)
         }
     } catch (e: Exception) {
+        // Причина — только класс исключения (H1): содержимое базы в лог не попадает.
+        JarvisLog.w("db", "существующая база не открыта: " + e.javaClass.simpleName)
         null
     }
 

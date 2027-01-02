@@ -1,14 +1,17 @@
+import smtplib
+import ssl
 from datetime import date, timedelta
 from email.message import EmailMessage
 from email.header import Header
+from types import SimpleNamespace
 
 import pytest
 
 from conftest import API, make_client
 from jarvis_server.config import Settings
-from jarvis_server.mail.imap_source import ImapMailSource, parse_raw_message
+from jarvis_server.mail.imap_source import ImapMailSource, connection_is_encrypted, parse_raw_message
 from jarvis_server.mail.mock_source import MockMailSource
-from jarvis_server.mail.source import MailNotConfigured, create_mail_source
+from jarvis_server.mail.source import MailNotConfigured, MailUnavailable, create_mail_source
 from jarvis_server.mail.source import AttachmentInfo, Message
 
 
@@ -291,3 +294,138 @@ def test_imap_connect_error_is_unavailable(tmp_path):
     src = ImapMailSource(s)
     with pytest.raises(MailUnavailable):
         src.unread_count()
+
+
+# ---------- Блок 21 (H3): STARTTLS fail-closed ----------
+
+
+class _FakeSmtp:
+    """Подставной SMTP-сервер: STARTTLS бросает исключение, отправка считается."""
+
+    instances: list = []
+
+    def __init__(self, host, port, timeout=None):
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.sock = object()  # открытый, незашифрованный сокет
+        self.starttls_calls = 0
+        self.sent = []
+        self.logged_in = False
+        self.quit_called = False
+        _FakeSmtp.instances.append(self)
+
+    def starttls(self):
+        self.starttls_calls += 1
+        raise smtplib.SMTPException("STARTTLS недоступен")
+
+    def login(self, user, password):
+        self.logged_in = True
+
+    def send_message(self, msg):
+        self.sent.append(msg)
+
+    def quit(self):
+        self.quit_called = True
+
+
+class _FakeSmtpSilentNoTls(_FakeSmtp):
+    """STARTTLS отвечает без исключения, но сокет остаётся открытым."""
+
+    def starttls(self):
+        self.starttls_calls += 1
+        return (220, b"Ready to start TLS")
+
+
+class _FakeSmtpTls(_FakeSmtp):
+    """STARTTLS отрабатывает и сокет действительно зашифрован."""
+
+    def starttls(self):
+        self.starttls_calls += 1
+        self.sock = ssl.SSLSocket.__new__(ssl.SSLSocket)
+        return (220, b"Ready to start TLS")
+
+
+def _smtp_settings(tmp_path, allow_cleartext=False):
+    return Settings(
+        token="t",
+        db_path=tmp_path / "x.db",
+        smtp_host="smtp.example.ru",
+        smtp_port=587,
+        smtp_ssl=False,
+        smtp_user="u@example.ru",
+        smtp_password="p",
+        smtp_allow_cleartext=allow_cleartext,
+    )
+
+
+def _patch_smtp(monkeypatch, factory):
+    from jarvis_server.mail import imap_source
+
+    _FakeSmtp.instances = []
+    monkeypatch.setattr(imap_source.smtplib, "SMTP", factory)
+
+
+def test_connection_is_encrypted_predicate():
+    assert connection_is_encrypted(SimpleNamespace(sock=None)) is False
+    assert connection_is_encrypted(SimpleNamespace(sock=object())) is False
+    assert connection_is_encrypted(SimpleNamespace()) is False
+    assert connection_is_encrypted(SimpleNamespace(sock=ssl.SSLSocket.__new__(ssl.SSLSocket))) is True
+
+
+def test_starttls_failure_does_not_send(tmp_path, monkeypatch):
+    _patch_smtp(monkeypatch, _FakeSmtp)
+    src = ImapMailSource(_smtp_settings(tmp_path))
+
+    with pytest.raises(MailUnavailable) as exc:
+        src.send("a@b.ru", "тема", "текст")
+
+    assert "STARTTLS" in str(exc.value)
+    server = _FakeSmtp.instances[0]
+    assert server.starttls_calls == 1
+    assert server.sent == []
+    assert server.logged_in is False
+    assert server.quit_called is True
+
+
+def test_starttls_without_encrypted_socket_does_not_send(tmp_path, monkeypatch):
+    _patch_smtp(monkeypatch, _FakeSmtpSilentNoTls)
+    src = ImapMailSource(_smtp_settings(tmp_path))
+
+    with pytest.raises(MailUnavailable):
+        src.send("a@b.ru", "тема", "текст")
+
+    server = _FakeSmtp.instances[0]
+    assert server.sent == []
+    assert server.logged_in is False
+
+
+def test_starttls_failure_sends_only_with_explicit_cleartext(tmp_path, monkeypatch):
+    _patch_smtp(monkeypatch, _FakeSmtp)
+    src = ImapMailSource(_smtp_settings(tmp_path, allow_cleartext=True))
+
+    src.send("a@b.ru", "тема", "текст")
+
+    server = _FakeSmtp.instances[0]
+    assert server.logged_in is True
+    assert len(server.sent) == 1
+    assert server.sent[0]["To"] == "a@b.ru"
+
+
+def test_starttls_success_sends(tmp_path, monkeypatch):
+    _patch_smtp(monkeypatch, _FakeSmtpTls)
+    src = ImapMailSource(_smtp_settings(tmp_path))
+
+    src.send("a@b.ru", "тема", "текст")
+
+    server = _FakeSmtp.instances[0]
+    assert server.logged_in is True
+    assert len(server.sent) == 1
+    assert server.quit_called is True
+
+
+def test_smtp_allow_cleartext_defaults_to_false(tmp_path, monkeypatch):
+    monkeypatch.delenv("JARVIS_SMTP_ALLOW_CLEARTEXT", raising=False)
+    assert Settings.from_env().smtp_allow_cleartext is False
+    monkeypatch.setenv("JARVIS_SMTP_ALLOW_CLEARTEXT", "true")
+    assert Settings.from_env().smtp_allow_cleartext is True

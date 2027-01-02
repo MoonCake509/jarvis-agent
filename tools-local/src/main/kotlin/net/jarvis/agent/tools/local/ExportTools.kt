@@ -79,6 +79,7 @@ object ExportBuilder {
                     "dateEpochDay" to (alarm.dateEpochDay?.let { Json.num(it) } ?: JsonValue.Null),
                     "skipEpochDay" to (alarm.skipEpochDay?.let { Json.num(it) } ?: JsonValue.Null),
                     "createdAtMillis" to Json.num(alarm.createdAtMillis),
+                    "oneShot" to Json.bool(alarm.oneShot),
                 )
             }),
             "timers" to Json.arr(store.timers().map { timer ->

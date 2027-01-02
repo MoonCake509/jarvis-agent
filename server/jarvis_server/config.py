@@ -6,10 +6,11 @@ from pathlib import Path
 
 DEFAULT_PORT = 8150
 
-# Блок 20: кому веб-клиент верит в X-Forwarded-For. По умолчанию — только
-# петля и сеть Docker (172.16.0.0/12): напрямую к серверу из локальной сети
-# заголовок подделать нельзя.
-DEFAULT_TRUSTED_PROXIES = "127.0.0.1,::1,172.16.0.0/12"
+# Блок 20: кому веб-клиент верит в X-Forwarded-For.
+# Блок 21: по умолчанию только петля. Вся сеть Docker (172.16.0.0/12) была
+# слишком широкой: любой контейнер на том же мосту мог подставить заголовок.
+# Сеть прокси задаётся явно через JARVIS_TRUSTED_PROXIES (см. deploy/docker-compose.yml).
+DEFAULT_TRUSTED_PROXIES = "127.0.0.1,::1"
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -17,6 +18,16 @@ def _env_bool(name: str, default: bool) -> bool:
     if v is None or v.strip() == "":
         return default
     return v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_cookie_secure(name: str) -> str:
+    """Режим флага Secure для сессионной cookie: auto | true | false."""
+    v = (os.environ.get(name) or "").strip().lower()
+    if v in ("true", "1", "yes", "on"):
+        return "true"
+    if v in ("false", "0", "no", "off"):
+        return "false"
+    return "auto"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -47,6 +58,12 @@ class Settings:
     smtp_ssl: bool = True
     smtp_user: str = ""
     smtp_password: str = ""
+    # Блок 21 (H3): отправлять письмо открытым текстом, если STARTTLS не удался,
+    # можно только при явном разрешении владельца.
+    smtp_allow_cleartext: bool = False
+    # Блок 21 (M1): auto — Secure по схеме запроса или по X-Forwarded-Proto от
+    # доверенного прокси; true/false — безусловно.
+    cookie_secure: str = "auto"
     trusted_proxies: str = DEFAULT_TRUSTED_PROXIES
 
     @property
@@ -93,6 +110,8 @@ class Settings:
             smtp_ssl=_env_bool("JARVIS_SMTP_SSL", True),
             smtp_user=os.environ.get("JARVIS_SMTP_USER", "").strip() or imap_user,
             smtp_password=smtp_password or imap_password,
+            smtp_allow_cleartext=_env_bool("JARVIS_SMTP_ALLOW_CLEARTEXT", False),
+            cookie_secure=_env_cookie_secure("JARVIS_COOKIE_SECURE"),
             trusted_proxies=os.environ.get("JARVIS_TRUSTED_PROXIES", "").strip()
             or DEFAULT_TRUSTED_PROXIES,
         )

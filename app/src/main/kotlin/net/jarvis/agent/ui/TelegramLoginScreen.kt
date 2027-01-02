@@ -77,8 +77,8 @@ fun TelegramLoginScreen(
             ActionButton(text = "Сохранить ключи", onClick = { onSaveKeys(id, hash) })
         }
         Text(
-            text = "Ключи приложения лежат в настройках телефона и в APK не попадают. " +
-                "Сеанс и база TDLib — в приватной папке приложения.",
+            text = "api_id лежит в настройках телефона, api_hash — в защищённом хранилище (Keystore); " +
+                "в APK ключей нет. Сеанс и база TDLib — в приватной папке приложения.",
             style = JarvisType.Caption,
             color = JarvisColors.Muted,
         )

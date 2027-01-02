@@ -1,8 +1,10 @@
 package net.jarvis.agent.tools.local.db
 
+import net.jarvis.agent.core.JournalMeta
 import net.jarvis.agent.core.Json
 import net.jarvis.agent.core.JsonValue
 import net.jarvis.agent.sync.SyncTime
+import net.jarvis.agent.tools.local.AlarmLegacyMigration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -63,6 +65,7 @@ internal object SyncPayloads {
         entries["dateEpochDay"] = entity.dateEpochDay?.let { Json.num(it) } ?: JsonValue.Null
         entries["skipEpochDay"] = entity.skipEpochDay?.let { Json.num(it) } ?: JsonValue.Null
         entries["createdAtMillis"] = Json.num(entity.createdAtMillis)
+        entries["oneShot"] = Json.bool(entity.oneShot)
         // Подсказка сводкам: разовый будильник на дату.
         entity.dateEpochDay?.let { entries["date"] = Json.str(LocalDate.ofEpochDay(it).toString()) }
         return JsonValue.Obj(entries)
@@ -71,16 +74,25 @@ internal object SyncPayloads {
     fun alarmFrom(payload: JsonValue, id: Long): AlarmEntity? {
         val hour = payload.getLong("hour")?.toInt() ?: return null
         val minute = payload.getLong("minute")?.toInt() ?: return null
+        val daysMask = payload.getLong("daysMask")?.toInt() ?: 0
+        val dateEpochDay = payload.getLong("dateEpochDay")
+        val createdAtMillis = payload.getLong("createdAtMillis") ?: 0L
+        val explicit = payload.getBool("oneShot")
+        // Блок 21 (M7): нагрузка прежней версии признака не несёт — решаем по дате
+        // создания, как при миграции базы.
+        val legacyDaily = explicit == null &&
+            AlarmLegacyMigration.isLegacyDaily(daysMask, dateEpochDay, createdAtMillis)
         return AlarmEntity(
             id = id,
             hour = hour,
             minute = minute,
             enabled = payload.getBool("enabled") ?: true,
-            daysMask = payload.getLong("daysMask")?.toInt() ?: 0,
+            daysMask = if (legacyDaily) AlarmLegacyMigration.EVERY_DAY_MASK else daysMask,
             label = payload.getString("label") ?: "",
-            dateEpochDay = payload.getLong("dateEpochDay"),
+            dateEpochDay = dateEpochDay,
             skipEpochDay = payload.getLong("skipEpochDay"),
-            createdAtMillis = payload.getLong("createdAtMillis") ?: 0L,
+            createdAtMillis = createdAtMillis,
+            oneShot = explicit ?: (daysMask == 0 && dateEpochDay == null && !legacyDaily),
         )
     }
 
@@ -143,15 +155,19 @@ internal object SyncPayloads {
 
     // --- journal ---
 
+    /**
+     * Журнал уходит на сервер только метаданными (блок 21, H1): время, идентификатор
+     * фразы, инструмент, уровень, решение, уверенность и факт выполнения. Текст фразы,
+     * разбор с аргументами и текст результата остаются на устройстве.
+     */
     fun journal(entity: JournalEntity): JsonValue = Json.obj(
         "timestampMillis" to Json.num(entity.timestampMillis),
         "utteranceId" to Json.str(entity.utteranceId),
-        "phrase" to Json.str(entity.phrase),
-        "parse" to Json.str(entity.parse),
+        "toolId" to Json.str(JournalMeta.toolIdOf(entity.parse)),
+        "ok" to Json.bool(JournalMeta.okOf(entity.decision)),
         "confidence" to Json.num(entity.confidence),
         "level" to Json.num(entity.level),
         "decision" to Json.str(entity.decision),
-        "result" to Json.str(entity.result),
     )
 
     fun journalFrom(payload: JsonValue, id: Long): JournalEntity? {
@@ -161,12 +177,13 @@ internal object SyncPayloads {
             id = id,
             timestampMillis = timestampMillis,
             utteranceId = utteranceId,
-            phrase = payload.getString("phrase") ?: "",
-            parse = payload.getString("parse") ?: "",
+            // Текст в синхронизации не участвует: локальные значения сохраняет порт.
+            phrase = "",
+            parse = payload.getString("toolId") ?: "",
             confidence = payload.asNum("confidence"),
             level = payload.getLong("level")?.toInt() ?: 0,
             decision = payload.getString("decision") ?: "",
-            result = payload.getString("result") ?: "",
+            result = "",
         )
     }
 

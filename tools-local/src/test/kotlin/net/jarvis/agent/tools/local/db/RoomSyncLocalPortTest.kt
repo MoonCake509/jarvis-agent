@@ -12,6 +12,7 @@ import net.jarvis.agent.sync.SyncEntityType
 import net.jarvis.agent.sync.SyncRecord
 import net.jarvis.agent.sync.SyncTime
 import net.jarvis.agent.tools.local.Alarm
+import net.jarvis.agent.tools.local.AlarmLegacyMigration
 import net.jarvis.agent.tools.local.ListItem
 import net.jarvis.agent.tools.local.Note
 import net.jarvis.agent.tools.local.Reminder
@@ -57,23 +58,23 @@ class RoomSyncLocalPortTest {
         version = version,
     )
 
-    private fun journalPayload(utteranceId: String, phrase: String): JsonValue = Json.obj(
+    /** Полезная нагрузка журнала, как её отправляет клиент: только метаданные (блок 21, H1). */
+    private fun journalPayload(utteranceId: String, toolId: String = "note.create"): JsonValue = Json.obj(
         "timestampMillis" to Json.num(1_500L),
         "utteranceId" to Json.str(utteranceId),
-        "phrase" to Json.str(phrase),
-        "parse" to Json.str("{}"),
+        "toolId" to Json.str(toolId),
+        "ok" to Json.bool(true),
         "confidence" to Json.num(0.75),
         "level" to Json.num(2),
-        "decision" to Json.str("allowed"),
-        "result" to Json.str("ok"),
+        "decision" to Json.str("выполнено"),
     )
 
-    private fun journalRecord(id: String, millis: Long, utteranceId: String, phrase: String, version: Long = 1L): SyncRecord =
+    private fun journalRecord(id: String, millis: Long, utteranceId: String, version: Long = 1L): SyncRecord =
         SyncRecord(
             type = SyncEntityType.JOURNAL,
             id = id,
             updatedAt = at(millis),
-            payload = journalPayload(utteranceId, phrase),
+            payload = journalPayload(utteranceId),
             version = version,
         )
 
@@ -152,11 +153,11 @@ class RoomSyncLocalPortTest {
         timestampMillis = 1_500L,
         utteranceId = utteranceId,
         phrase = phrase,
-        parse = "{\"tool\":\"note.create\"}",
+        parse = "note.create {text=купить хлеб}",
         confidence = 0.9,
         level = 1,
-        decision = "allowed",
-        result = "ok",
+        decision = "выполнено",
+        result = "Записал заметку: купить хлеб.",
     )
 
     // --- пометка локальных изменений ---
@@ -342,9 +343,61 @@ class RoomSyncLocalPortTest {
         assertEquals(SyncEntityType.JOURNAL, record.type)
         assertEquals("test-dev:journal:" + stored.id, record.id)
         assertEquals("u1", record.payload?.getString("utteranceId"))
-        assertEquals("запиши заметку", record.payload?.getString("phrase"))
+        assertEquals("note.create", record.payload?.getString("toolId"))
+        assertEquals(true, record.payload?.getBool("ok"))
         assertEquals(0.9, record.payload?.get("confidence")?.asNum())
         assertEquals(1L, record.payload?.getLong("level"))
+        // Блок 21 (H1): текста фразы, разбора и результата в отправляемой записи нет.
+        assertNull(record.payload?.get("phrase"))
+        assertNull(record.payload?.get("parse"))
+        assertNull(record.payload?.get("result"))
+    }
+
+    @Test
+    fun journalPushedWithTextIsResentWithoutText() = runBlocking {
+        val stored = journal.record(journalEntry("u1", "запиши заметку купить хлеб"))
+        val first = port.pending(50).single()
+        ack(first, version = 1L)
+        assertTrue(port.pending(50).isEmpty())
+
+        // Прежняя версия отправляла текст: метка помнит хэш полезной нагрузки с текстом.
+        val meta = dao.syncMeta("journal", stored.id)!!
+        val withText = Json.obj(
+            "timestampMillis" to Json.num(1_500L),
+            "utteranceId" to Json.str("u1"),
+            "phrase" to Json.str("запиши заметку купить хлеб"),
+            "parse" to Json.str("note.create {text=купить хлеб}"),
+            "confidence" to Json.num(0.9),
+            "level" to Json.num(1),
+            "decision" to Json.str("выполнено"),
+            "result" to Json.str("Записал заметку: купить хлеб."),
+        )
+        dao.upsertSyncMeta(meta.copy(lastPushedHash = syncPayloadHash(withText)))
+
+        val resent = port.pending(50).single()
+
+        assertEquals("test-dev:journal:" + stored.id, resent.id)
+        assertEquals(1L, resent.baseVersion)
+        assertNull(resent.payload?.get("phrase"))
+        assertEquals("note.create", resent.payload?.getString("toolId"))
+        // Локальный текст на месте: переотправка его не трогает.
+        assertEquals("запиши заметку купить хлеб", dao.journalEntry(stored.id)!!.phrase)
+    }
+
+    @Test
+    fun incomingJournalRecordKeepsLocalText() = runBlocking {
+        val stored = journal.record(journalEntry("u1", "запиши заметку купить хлеб"))
+        val record = port.pending(50).single()
+        ack(record, version = 1L)
+
+        val incoming = journalRecord(record.id, 20_000L, "u1", version = 2L)
+
+        assertEquals(ApplyOutcome(applied = 1), port.apply(listOf(incoming)))
+        val row = dao.journalEntry(stored.id)!!
+        assertEquals("запиши заметку купить хлеб", row.phrase)
+        assertEquals("Записал заметку: купить хлеб.", row.result)
+        assertEquals("note.create {text=купить хлеб}", row.parse)
+        assertEquals(2L, dao.syncMeta("journal", stored.id)!!.version)
     }
 
     @Test
@@ -476,15 +529,17 @@ class RoomSyncLocalPortTest {
 
     @Test
     fun applyNewJournalFromOtherDeviceAndEchoIsUnchanged() = runBlocking {
-        val record = journalRecord("other:journal:1", 20_000L, "u7", "голосовая команда")
+        val record = journalRecord("other:journal:1", 20_000L, "u7")
         assertEquals(ApplyOutcome(applied = 1), port.apply(listOf(record)))
         val row = dao.recentJournal(10).single()
         assertEquals("u7", row.utteranceId)
-        assertEquals("голосовая команда", row.phrase)
+        // Блок 21 (H1): текст в синхронизации не участвует — в чужой записи его нет.
+        assertEquals("", row.phrase)
+        assertEquals("", row.result)
+        assertEquals("note.create", row.parse)
         assertEquals(0.75, row.confidence, 0.0001)
         assertEquals(2, row.level)
-        assertEquals("allowed", row.decision)
-        assertEquals("ok", row.result)
+        assertEquals("выполнено", row.decision)
         assertEquals(ApplyOutcome(unchanged = 1), port.apply(listOf(record.copy(version = 2L))))
         assertEquals(1, dao.journalSize())
         assertEquals(2L, dao.syncMeta("journal", row.id)!!.version)
@@ -791,7 +846,7 @@ class RoomSyncLocalPortTest {
     @Test
     fun backfillCoversEverySyncedType() = runBlocking {
         dao.insertReminder(ReminderEntity(id = 0L, triggerAtMillis = 1L, text = "r", done = false, createdAtMillis = 0L))
-        dao.insertAlarm(AlarmEntity(id = 0L, hour = 1, minute = 2, enabled = true, daysMask = 0, label = "", dateEpochDay = null, skipEpochDay = null, createdAtMillis = 0L))
+        dao.insertAlarm(AlarmEntity(id = 0L, hour = 1, minute = 2, enabled = true, daysMask = 0, label = "", dateEpochDay = null, skipEpochDay = null, createdAtMillis = 0L, oneShot = false))
         dao.insertTask(TaskEntity(id = 0L, text = "t", dueAtMillis = null, done = false, createdAtMillis = 0L))
         dao.insertListItem(ListItemEntity(id = 0L, listName = "дом", text = "i", checked = false, createdAtMillis = 0L))
         dao.insertList(ListEntity(id = 0L, name = "работа", createdAtMillis = 0L))
@@ -833,5 +888,58 @@ class RoomSyncLocalPortTest {
         // list: один пункт и один заголовок списка.
         assertEquals(2, counts[SyncEntityType.LIST])
         assertEquals(6, counts.size)
+    }
+
+    // --- будильники: признак разового (блок 21, M7) ---
+
+    @Test
+    fun alarmPayloadCarriesOneShotFlag() = runBlocking {
+        val alarm = store.addAlarm(
+            Alarm(
+                hour = 7,
+                minute = 0,
+                oneShot = true,
+                createdAtMillis = AlarmLegacyMigration.CUTOFF_MILLIS,
+            ),
+        )
+        val record = port.pending(50).single()
+        assertEquals(true, record.payload?.getBool("oneShot"))
+        assertEquals(0L, record.payload?.getLong("daysMask"))
+        assertEquals(alarm.id, dao.alarms().single().id)
+    }
+
+    /** Нагрузка прежней версии без признака, будильник создан до 1.1.2 — ежедневный. */
+    @Test
+    fun oldAlarmPayloadWithoutFlagBecomesDaily() = runBlocking {
+        val outcome = port.apply(listOf(alarmRecord("other:alarm:7", 20_000L, 7, 0, "старый")))
+        assertEquals(ApplyOutcome(applied = 1), outcome)
+        val alarm = dao.alarms().single()
+        assertEquals(AlarmLegacyMigration.EVERY_DAY_MASK, alarm.daysMask)
+        assertFalse(alarm.oneShot)
+    }
+
+    /** Нагрузка без признака от клиента 1.1.2 (будильник создан после 1.1.2) — разовая. */
+    @Test
+    fun alarmPayloadWithoutFlagFromNewerClientStaysOneShot() = runBlocking {
+        val record = SyncRecord(
+            type = SyncEntityType.ALARM,
+            id = "other:alarm:8",
+            updatedAt = at(20_000L),
+            payload = Json.obj(
+                "hour" to Json.num(7),
+                "minute" to Json.num(0),
+                "enabled" to Json.bool(true),
+                "daysMask" to Json.num(0),
+                "label" to Json.str("новый"),
+                "dateEpochDay" to JsonValue.Null,
+                "skipEpochDay" to JsonValue.Null,
+                "createdAtMillis" to Json.num(AlarmLegacyMigration.CUTOFF_MILLIS + 1_000L),
+            ),
+            version = 1L,
+        )
+        assertEquals(ApplyOutcome(applied = 1), port.apply(listOf(record)))
+        val alarm = dao.alarms().single()
+        assertEquals(0, alarm.daysMask)
+        assertTrue(alarm.oneShot)
     }
 }

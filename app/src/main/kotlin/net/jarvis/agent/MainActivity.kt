@@ -276,7 +276,6 @@ class MainActivity : ComponentActivity() {
 
         val RUNTIME_PERMISSIONS: Array<String> = buildList {
             add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.POST_NOTIFICATIONS)
             add(Manifest.permission.CAMERA)
             add(Manifest.permission.CALL_PHONE)
             add(Manifest.permission.READ_CONTACTS)
@@ -289,8 +288,14 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.READ_CALENDAR)
             add(Manifest.permission.WRITE_CALENDAR)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // До Android 13 разрешения на уведомления нет: уведомления идут без него.
+                add(Manifest.permission.POST_NOTIFICATIONS)
                 add(Manifest.permission.READ_MEDIA_IMAGES)
                 add(Manifest.permission.READ_MEDIA_AUDIO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    // Android 14+: владелец может открыть только выбранные фото.
+                    add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+                }
             } else {
                 add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
@@ -364,7 +369,8 @@ fun JarvisRoot(
                 step = telegramStep,
                 status = telegramStatus,
                 apiId = keys.first,
-                apiHash = keys.second,
+                // Сохранённый api_hash в поле не подставляем: он лежит в Keystore.
+                apiHash = "",
                 onSaveKeys = { id, hash -> telegram.saveKeys(id, hash) },
                 onSubmit = { value -> telegram.submit(value) },
                 onRevoke = { telegram.revoke() },

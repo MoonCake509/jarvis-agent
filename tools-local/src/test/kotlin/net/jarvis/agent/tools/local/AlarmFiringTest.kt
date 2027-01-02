@@ -3,6 +3,7 @@ package net.jarvis.agent.tools.local
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,12 +80,12 @@ class AlarmFiringTest {
         assertTrue(scheduler.scheduledAlarms.isEmpty())
     }
 
-    /** «Поставь будильник на 7 утра»: ни даты, ни дней недели — один звонок. */
+    /** «Поставь будильник на 7 утра»: ни даты, ни дней недели, признак разового — один звонок. */
     @Test
     fun oneShotWithoutDateDisablesAfterFire() = runBlocking {
         val store = InMemoryLocalStore()
         val scheduler = FireScheduler()
-        val alarm = store.addAlarm(Alarm(hour = 7, minute = 0))
+        val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, oneShot = true))
 
         val result = AlarmFiring.persist(alarm.id, store, scheduler)
 
@@ -100,7 +101,7 @@ class AlarmFiringTest {
         val store = InMemoryLocalStore()
         val scheduler = FireScheduler()
         val inAMinute = LocalDateTime.now().plusMinutes(1)
-        val alarm = store.addAlarm(Alarm(hour = inAMinute.hour, minute = inAMinute.minute))
+        val alarm = store.addAlarm(Alarm(hour = inAMinute.hour, minute = inAMinute.minute, oneShot = true))
 
         val first = AlarmFiring.persist(alarm.id, store, scheduler)
 
@@ -185,5 +186,48 @@ class AlarmFiringTest {
         val oneShot = Alarm(id = 8, hour = 23, minute = 59, dateEpochDay = 20_000L, label = "Таб\tлетка")
         assertEquals("Таб летка", AlarmCacheCodec.decode(AlarmCacheCodec.encode(oneShot))!!.label)
         assertNull(AlarmCacheCodec.decode("мусор"))
+    }
+
+    /** Блок 21 (M7): старый будильник 1.1.0/1.1.1 без признака разового — ежедневный. */
+    @Test
+    fun legacyDailyAlarmWithoutFlagReschedulesAfterFire() = runBlocking {
+        val store = InMemoryLocalStore()
+        val scheduler = FireScheduler()
+        val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, createdAtMillis = 0L))
+
+        val result = AlarmFiring.persist(alarm.id, store, scheduler)
+
+        assertTrue(result is AlarmAfterFire.Reschedule)
+        assertTrue(store.alarm(alarm.id)!!.enabled)
+        assertEquals(listOf(alarm.id), scheduler.scheduledAlarms.map { it.id })
+        assertTrue(scheduler.cancelledAlarms.isEmpty())
+    }
+
+    /** Миграция помечает старый будильник как «каждый день» — он остаётся ежедневным. */
+    @Test
+    fun migratedLegacyAlarmStaysDaily() = runBlocking {
+        val store = InMemoryLocalStore()
+        val scheduler = FireScheduler()
+        val legacy = Alarm(hour = 7, minute = 0, createdAtMillis = AlarmLegacyMigration.CUTOFF_MILLIS - 1L)
+        assertTrue(AlarmLegacyMigration.isLegacyDaily(legacy.daysMask, legacy.dateEpochDay, legacy.createdAtMillis))
+        val alarm = store.addAlarm(AlarmLegacyMigration.apply(legacy))
+
+        val result = AlarmFiring.persist(alarm.id, store, scheduler)
+
+        assertTrue(result is AlarmAfterFire.Reschedule)
+        val stored = store.alarm(alarm.id)!!
+        assertEquals(AlarmLegacyMigration.EVERY_DAY_MASK, stored.daysMask)
+        assertFalse(stored.oneShot)
+    }
+
+    /** Кэш расписания: признак разового сохраняется, старая строка без него — не разовая. */
+    @Test
+    fun cacheCodecKeepsOneShotAndReadsLegacyRows() {
+        val oneShot = Alarm(id = 9, hour = 7, minute = 0, oneShot = true)
+        assertEquals(oneShot, AlarmCacheCodec.decode(AlarmCacheCodec.encode(oneShot)))
+
+        val restored = AlarmCacheCodec.decode("3\t7\t0\ttrue\t0\t\t\t0\tстарый")
+        assertNotNull(restored)
+        assertFalse(restored!!.oneShot)
     }
 }

@@ -15,6 +15,7 @@
 import hashlib
 import ipaddress
 import secrets
+import threading
 import time
 
 from .config import DEFAULT_TRUSTED_PROXIES
@@ -115,12 +116,23 @@ def _is_trusted(host: str, nets: list) -> bool:
     return any(address in net for net in nets)
 
 
+def _valid_ip(value) -> str | None:
+    """Нормализованный IP-адрес или None, если значение не является адресом."""
+    try:
+        return str(ipaddress.ip_address(str(value).strip()))
+    except ValueError:
+        return None
+
+
 def client_ip(request) -> str:
-    """Адрес реального клиента (блок 20).
+    """Адрес реального клиента (блок 20, блок 21).
 
     X-Forwarded-For читается только от доверенного прокси и только справа
     налево: правый элемент добавил наш прокси, всё, что левее, мог прислать
     кто угодно. Без доверенного прокси — адрес соединения.
+
+    Блок 21: элементы, которые не являются IP-адресами (мусор в заголовке),
+    пропускаются — иначе они попадали в ключ счётчика попыток входа.
     """
     client = getattr(request, "client", None)
     peer = getattr(client, "host", None) or "unknown"
@@ -130,20 +142,47 @@ def client_ip(request) -> str:
     forwarded = request.headers.get("x-forwarded-for") or ""
     chain = [item.strip() for item in forwarded.split(",") if item.strip()]
     for candidate in reversed(chain):
-        if not _is_trusted(candidate, nets):
-            return candidate
+        address = _valid_ip(candidate)
+        if address is None:
+            continue
+        if not _is_trusted(address, nets):
+            return address
     return peer
+
+
+def forwarded_proto(request) -> str | None:
+    """Схема исходного запроса по X-Forwarded-Proto (блок 21, M1).
+
+    Заголовок читается только от доверенного прокси. Возвращает "https"/"http",
+    либо None, если прокси не доверенный, заголовка нет или в нём мусор.
+    """
+    client = getattr(request, "client", None)
+    peer = getattr(client, "host", None) or ""
+    nets = _trusted_networks(request)
+    if not _is_trusted(peer, nets):
+        return None
+    raw = request.headers.get("x-forwarded-proto") or ""
+    values = [item.strip().lower() for item in raw.split(",") if item.strip()]
+    if not values or any(v not in ("http", "https") for v in values):
+        return None
+    return "https" if all(v == "https" for v in values) else "http"
 
 
 def _norm_username(username: str) -> str:
     return str(username or "").strip().lower()
 
 
+# Блок 21: счётчики попыток входа читаются и меняются из разных потоков
+# (синхронные обработчики FastAPI выполняются в пуле потоков).
+_ATTEMPTS_LOCK = threading.RLock()
+
+
 def _window(attempts: dict, key) -> list:
-    now = time.time()
-    window = [t for t in attempts.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
-    attempts[key] = window
-    return window
+    with _ATTEMPTS_LOCK:
+        now = time.time()
+        window = [t for t in attempts.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
+        attempts[key] = window
+        return window
 
 
 def _retry_after(window: list, limit: int) -> int:
@@ -165,27 +204,30 @@ def _prune(attempts: dict, now: float) -> None:
 
 def login_retry_after(request, username: str = "") -> int:
     """Сколько секунд ждать до следующей попытки; 0 — пробовать можно."""
-    attempts = ensure_attempts(request.app)
-    ip = client_ip(request)
-    return max(
-        _retry_after(_window(attempts, (ip, _norm_username(username))), LOGIN_ATTEMPTS),
-        _retry_after(_window(attempts, (ip, None)), IP_ATTEMPTS),
-    )
+    with _ATTEMPTS_LOCK:
+        attempts = ensure_attempts(request.app)
+        ip = client_ip(request)
+        return max(
+            _retry_after(_window(attempts, (ip, _norm_username(username))), LOGIN_ATTEMPTS),
+            _retry_after(_window(attempts, (ip, None)), IP_ATTEMPTS),
+        )
 
 
 def register_failed_login(request, username: str = "") -> None:
-    attempts = ensure_attempts(request.app)
-    ip = client_ip(request)
-    now = time.time()
-    for key in ((ip, _norm_username(username)), (ip, None)):
-        window = _window(attempts, key)
-        window.append(now)
-        attempts[key] = window
-    _prune(attempts, now)
+    with _ATTEMPTS_LOCK:
+        attempts = ensure_attempts(request.app)
+        ip = client_ip(request)
+        now = time.time()
+        for key in ((ip, _norm_username(username)), (ip, None)):
+            window = _window(attempts, key)
+            window.append(now)
+            attempts[key] = window
+        _prune(attempts, now)
 
 
 def reset_login_attempts(request, username: str = "") -> None:
-    attempts = ensure_attempts(request.app)
-    ip = client_ip(request)
-    attempts.pop((ip, _norm_username(username)), None)
-    attempts.pop((ip, None), None)
+    with _ATTEMPTS_LOCK:
+        attempts = ensure_attempts(request.app)
+        ip = client_ip(request)
+        attempts.pop((ip, _norm_username(username)), None)
+        attempts.pop((ip, None), None)

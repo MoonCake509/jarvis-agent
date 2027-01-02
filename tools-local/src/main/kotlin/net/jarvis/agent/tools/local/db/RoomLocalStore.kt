@@ -189,6 +189,7 @@ private fun AlarmEntity.toModel() = Alarm(
     dateEpochDay = dateEpochDay,
     skipEpochDay = skipEpochDay,
     createdAtMillis = createdAtMillis,
+    oneShot = oneShot,
 )
 
 private fun Alarm.toEntity() = AlarmEntity(
@@ -201,6 +202,7 @@ private fun Alarm.toEntity() = AlarmEntity(
     dateEpochDay = dateEpochDay,
     skipEpochDay = skipEpochDay,
     createdAtMillis = createdAtMillis,
+    oneShot = oneShot,
 )
 
 private fun TimerEntity.toModel() = TimerItem(

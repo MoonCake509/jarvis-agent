@@ -28,8 +28,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.1.2"
+        versionCode = 19
+        versionName = "1.1.3"
 
         // Instrumented-тесты блока 19: сценарий «будильник не стирает базу».
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -132,4 +132,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)
+    // Блок 21 (M7): инструментальный тест миграции базы 3 → 4 поднимает Room и SQLite.
+    androidTestImplementation(libs.androidx.room.runtime)
+    androidTestImplementation(libs.androidx.sqlite.framework)
 }

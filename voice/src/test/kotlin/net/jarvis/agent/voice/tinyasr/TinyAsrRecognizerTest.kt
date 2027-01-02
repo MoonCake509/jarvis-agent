@@ -44,6 +44,38 @@ private class ScriptedAudio(private val chunks: List<FloatArray>) : TinyAsrAudio
     }
 }
 
+/**
+ * Звук без конца: сначала речь, потом тишина; порции идут с шагом, пока
+ * запись не остановят. Нужен кнопочному режиму: запись обязана закончиться
+ * по отпусканию, а не потому, что у сценария кончились порции.
+ */
+private class EndlessAudio(
+    private val speechChunks: Int,
+    private val paceMillis: Long = 2L,
+) : TinyAsrAudio {
+
+    val reads = AtomicInteger(0)
+
+    @Volatile
+    private var stopped = false
+
+    override fun start(): String? = null
+
+    override fun read(buffer: FloatArray): Int {
+        if (stopped) return 0
+        Thread.sleep(paceMillis)
+        val index = reads.getAndIncrement()
+        val source = if (index < speechChunks) speech() else silence()
+        val size = minOf(buffer.size, source.size)
+        System.arraycopy(source, 0, buffer, 0, size)
+        return size
+    }
+
+    override fun stop() {
+        stopped = true
+    }
+}
+
 private class RefusingAudio(private val reason: String) : TinyAsrAudio {
     override fun start(): String = reason
     override fun read(buffer: FloatArray): Int = 0
@@ -263,6 +295,46 @@ class TinyAsrRecognizerTest {
         assertFalse(rig.events.any { event -> event is SttEvent.Final })
         assertFalse(rig.events.any { event -> event is SttEvent.NoMatch })
         assertFalse(rig.events.any { event -> event is SttEvent.EndOfSpeech })
+        rig.close()
+    }
+
+    /** Блок 21 (M7): кнопка удерживается — тишина и «end-of-turn» запись не обрывают. */
+    @Test
+    fun heldButtonIgnoresSilenceAndEndOfTurn() {
+        val session = ScriptedSession { index ->
+            when (index) {
+                0 -> committed("Включи фонарик")
+                1 -> listOf(TinyAsrEvent.EndOfTurn(at = 1.2, probability = 0.93))
+                else -> emptyList()
+            }
+        }
+        val audio = EndlessAudio(speechChunks = 3)
+        val rig = Rig(ScriptedEngine(session), audio, endpointing(silence = 300))
+
+        rig.recognizer.startHeld()
+
+        assertTrue("запись идёт, пока кнопку не отпустили", await(5_000L) { audio.reads.get() >= 10 })
+        assertFalse("тишина не закончила запись", session.finished)
+        assertFalse(rig.events.any { event -> event is SttEvent.EndOfSpeech })
+
+        rig.recognizer.stop()
+
+        assertTrue(await { session.finished })
+        assertTrue(rig.events.any { event -> event is SttEvent.Final && event.text == "Включи фонарик" })
+        rig.close()
+    }
+
+    /** Блок 21 (M7): в кнопочном режиме запись ограничена только предельной длиной. */
+    @Test
+    fun heldButtonStopsAtTimeout() {
+        val session = ScriptedSession()
+        val audio = ScriptedAudio(List(400) { speech() })
+        val rig = Rig(ScriptedEngine(session), audio, TinyAsrEndpointing.hold())
+
+        rig.recognizer.startHeld()
+
+        assertTrue(await { session.finished })
+        assertEquals(TinyAsrEndpointing.HOLD_MAX_PHRASE_MILLIS / CHUNK_MILLIS, session.pushes.get().toLong())
         rig.close()
     }
 

@@ -94,9 +94,22 @@ class AssistantControllerTest {
         rig.controller.startListening()
         rig.controller.stopListening()
 
-        assertEquals(1, rig.stt.starts)
+        // Блок 21 (M7): кнопка удерживается — движок получает startHeld.
+        assertEquals(1, rig.stt.helds)
+        assertEquals(0, rig.stt.starts)
         assertEquals(1, rig.stt.stops)
         assertFalse(rig.controller.state.value.listening)
+    }
+
+    @Test
+    fun widgetCaptureStartsHandsFree() {
+        val harness = Harness()
+        val rig = rig(harness)
+
+        rig.controller.startListening(hold = false)
+
+        assertEquals(1, rig.stt.starts)
+        assertEquals(0, rig.stt.helds)
     }
 
     @Test
@@ -332,6 +345,7 @@ class AssistantControllerTest {
         tts: TextToSpeech,
         stt: FakeStt = FakeStt(),
         fallback: FallbackRouter? = null,
+        promptSpokenFallbackMillis: Long = 15_000L,
     ): AssistantController = AssistantController(
         agent = harness.agent,
         nlu = harness.nlu,
@@ -344,6 +358,7 @@ class AssistantControllerTest {
         scope = CoroutineScope(Dispatchers.Unconfined),
         clock = harness.clock,
         fallback = fallback,
+        promptSpokenFallbackMillis = promptSpokenFallbackMillis,
     )
 
     @Test
@@ -407,6 +422,52 @@ class AssistantControllerTest {
         assertNull(controller.state.value.confirmation)
         assertEquals(listOf("+79990001122" to false), harness.dialer.calls)
         assertEquals(0, tts.callbackCalls)
+    }
+
+    /** Блок 21: движок синтеза не сообщил о конце озвучки — окно открывается по страховке. */
+    @Test
+    fun confirmationWindowOpensEvenWhenSpeechNeverReportsDone() {
+        val harness = Harness(gateConfig = GateConfig(yesWindowMillis = 200))
+        val tts = ManualTts()
+        val stt = FakeStt()
+        val controller = controllerWith(harness, tts, stt, promptSpokenFallbackMillis = 150L)
+
+        stt.emit(SttEvent.Final("Запиши заметку: купить хлеб", 1.0))
+        stt.emit(SttEvent.Final("Удали заметку", 1.0))
+        assertNotNull(controller.state.value.confirmation)
+
+        // Сигнала «озвучка закончена» не будет: окно открывает страховка,
+        // а тишина на уровне 3 ничего не выполняет.
+        awaitConfirmationClosed(controller)
+
+        assertNull(controller.state.value.confirmation)
+        assertTrue(controller.state.value.result.contains("Подтверждение не получено"))
+        val notes = runBlocking { harness.store.notes() }
+        assertEquals(1, notes.size)
+    }
+
+    /** Блок 21: запоздалый сигнал синтеза не переоткрывает уже открытое окно. */
+    @Test
+    fun lateSpeechSignalDoesNotReopenConfirmationWindow() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 400))
+        val tts = ManualTts()
+        val stt = FakeStt()
+        val controller = controllerWith(harness, tts, stt, promptSpokenFallbackMillis = 200L)
+
+        stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(controller.state.value.confirmation)
+
+        Thread.sleep(200L)
+        assertNotNull("страховка уже открыла окно", controller.state.value.confirmation)
+
+        Thread.sleep(300L)
+        tts.finishSpeech()
+
+        Thread.sleep(300L)
+        assertNull(
+            "запоздалый сигнал синтеза не должен переносить дедлайн",
+            controller.state.value.confirmation,
+        )
     }
 
     @Test

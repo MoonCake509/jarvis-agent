@@ -52,7 +52,9 @@ class TinyAsrLauncher(context: Context) {
         val version = libraryVersion()
         val head = "TinyASR подключён (версия " + version + "). "
         val files = store.readyFiles(language, version)
-            ?: return head + "Модель для " + language + " не скачана: нажми «Скачать модель»."
+            ?: return head + store.lastError.ifBlank {
+                "Модель для " + language + " не скачана: нажми «Скачать модель»"
+            } + "."
         return head + "Модель на месте: " + files.speech.name + ", " +
             (files.speech.length() / (1024 * 1024)) + " МиБ. " +
             "Фраза заканчивается сама: после речи тишина " +
@@ -67,7 +69,9 @@ class TinyAsrLauncher(context: Context) {
         }
         val version = libraryVersion()
         val files = store.readyFiles(language, version)
-            ?: return UnavailableSpeechToText("модель tinyasr не скачана: скачай её в настройках")
+            ?: return UnavailableSpeechToText(
+                store.lastError.ifBlank { "модель tinyasr не скачана: скачай её в настройках" },
+            )
         val loaded = engine
             ?: TinyAsrEngine.load(files.speech.absolutePath, files.vad.absolutePath)?.also { engine = it }
             ?: return UnavailableSpeechToText("модель tinyasr не загрузилась: " + TinyAsrEngine.lastLoadError)
@@ -97,7 +101,8 @@ class TinyAsrLauncher(context: Context) {
     fun selfCheck(): String {
         if (!TinyAsrEngine.available()) return "нативная библиотека не подключена"
         val version = libraryVersion()
-        val files = store.readyFiles(language, version) ?: return "версия " + version + ", модель не скачана"
+        val files = store.readyFiles(language, version)
+            ?: return "версия " + version + ", " + store.lastError.ifBlank { "модель не скачана" }
         val loaded = TinyAsrEngine.load(files.speech.absolutePath, files.vad.absolutePath)
             ?: return "версия " + version + ", модель не загрузилась: " + TinyAsrEngine.lastLoadError
         return try {

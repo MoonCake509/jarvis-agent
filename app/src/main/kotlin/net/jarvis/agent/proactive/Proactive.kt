@@ -1,11 +1,13 @@
 package net.jarvis.agent.proactive
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import net.jarvis.agent.MainActivity
@@ -120,10 +122,18 @@ class AndroidProactiveNotifier(private val context: Context) : ProactiveNotifier
         manager.notify(kind.id.hashCode(), notification)
     }
 
-    private fun granted(): Boolean = ContextCompat.checkSelfPermission(
-        context,
-        android.Manifest.permission.POST_NOTIFICATIONS,
-    ) == PackageManager.PERMISSION_GRANTED
+    /**
+     * Разрешение на уведомления появилось в Android 13. На более старых
+     * версиях его нет, а уведомления показываются без него: иначе сводки
+     * молча пропадали бы на Android 11 и 12.
+     */
+    private fun granted(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun channel(): NotificationChannel = NotificationChannel(
         CHANNEL_ID,

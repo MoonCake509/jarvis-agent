@@ -335,14 +335,47 @@ class ScenariosTest {
     }
 
     @Test
-    fun undoRemovesCreatedNote() {
+    fun undoRemovesCreatedNoteAfterYes() {
         runBlocking {
             harness.say("Запиши заметку: купить хлеб")
 
             val undo = harness.say("Отмени последнее действие")
 
-            assertTrue(undo is AgentReply.Done)
+            assertTrue(undo is AgentReply.AskConfirmation)
+            assertEquals(3, (undo as AgentReply.AskConfirmation).level)
+            assertEquals(ConfirmMode.YES, undo.mode)
+            assertEquals(1, harness.store.notes().size)
+
+            val done = harness.answer(ConfirmationAnswer.YES)
+
+            assertTrue(done is AgentReply.Done)
             assertTrue(harness.store.notes().isEmpty())
+        }
+    }
+
+    @Test
+    fun undoKeepsNoteWhenOwnerSaysNo() {
+        runBlocking {
+            harness.say("Запиши заметку: купить хлеб")
+            harness.say("Отмени последнее действие")
+
+            val reply = harness.answer(ConfirmationAnswer.NO)
+
+            assertTrue(reply is AgentReply.Cancelled)
+            assertEquals(1, harness.store.notes().size)
+        }
+    }
+
+    @Test
+    fun undoOnLockedScreenDoesNotRemoveNote() {
+        runBlocking {
+            harness.say("Запиши заметку: купить хлеб")
+
+            val reply = harness.say("Отмени последнее действие", DeviceState(locked = true))
+
+            assertTrue(reply is AgentReply.Refused)
+            assertEquals(RefuseReason.LOCKED_SCREEN, (reply as AgentReply.Refused).reason)
+            assertEquals(1, harness.store.notes().size)
         }
     }
 
@@ -353,7 +386,9 @@ class ScenariosTest {
             harness.say("Удали заметку")
             harness.answer(ConfirmationAnswer.YES)
 
-            val undo = harness.say("Отмени последнее действие")
+            val ask = harness.say("Отмени последнее действие")
+            assertTrue(ask is AgentReply.AskConfirmation)
+            val undo = harness.answer(ConfirmationAnswer.YES)
 
             assertTrue(undo is AgentReply.Failed)
             assertTrue((undo as AgentReply.Failed).message.contains("Не получилось отменить"))

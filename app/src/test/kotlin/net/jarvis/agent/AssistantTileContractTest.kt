@@ -58,6 +58,20 @@ class AssistantTileContractTest {
     }
 
     @Test
+    fun captureActivityRequiresOurSignaturePermission() {
+        val permission = find("permission", "net.jarvis.agent.permission.START_VOICE_CAPTURE")
+        assertNotNull("нужно объявить разрешение запуска захвата", permission)
+        assertEquals("signature", permission!!.android("protectionLevel"))
+
+        val activity = find("activity", "net.jarvis.agent.widget.VoiceCaptureActivity")
+        assertNotNull("нужна activity голосового захвата", activity)
+        assertEquals(
+            "net.jarvis.agent.permission.START_VOICE_CAPTURE",
+            activity!!.android("permission"),
+        )
+    }
+
+    @Test
     fun quickSettingsTileIsDeclared() {
         val service = find("service", "net.jarvis.agent.widget.JarvisTileService")
         assertNotNull("нужна служба плитки", service)

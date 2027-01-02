@@ -68,9 +68,11 @@ import net.jarvis.agent.settings.KeystoreTokenStore
 import net.jarvis.agent.settings.SettingsController
 import net.jarvis.agent.settings.SettingsStore
 import net.jarvis.agent.settings.SharedPreferencesSettingsStore
+import net.jarvis.agent.settings.TelegramSecrets
 import net.jarvis.agent.settings.TokenStore
 import net.jarvis.agent.settings.homeTokenStore
 import net.jarvis.agent.settings.serverTokenStore
+import net.jarvis.agent.settings.telegramApiHashStore
 import net.jarvis.agent.sync.HttpSyncRemote
 import net.jarvis.agent.sync.SyncEngine
 import net.jarvis.agent.tools.a11y.SkillControl
@@ -193,7 +195,10 @@ class AppContainer(context: Context) {
             "ВНИМАНИЕ: база данных не зашифрована: " + security.reason
     }
 
-    val settings: SettingsStore = SharedPreferencesSettingsStore(appContext)
+    private val settingsStore = SharedPreferencesSettingsStore(appContext)
+    val settings: SettingsStore = settingsStore
+    /** api_hash Telegram — в Keystore; из настроек прежней версии переносится при первом чтении (блок 21, M4). */
+    val telegramSecrets = TelegramSecrets(telegramApiHashStore(appContext), settingsStore)
 
     private val syncPrefs = SharedPreferencesSyncPrefs(
         appContext.getSharedPreferences("jarvis-state", Context.MODE_PRIVATE),
@@ -258,7 +263,7 @@ class AppContainer(context: Context) {
 
     private val capture = AccessibilityScreenCapture(appContext)
     /** Сеанс Telegram: библиотека стартует, когда в настройках есть ключи (блок 18, пункт 3). */
-    val telegram = TelegramGateway(appContext, settings)
+    val telegram = TelegramGateway(appContext, settings, telegramSecrets)
     private val telegramClient = TelegramClientRouter { telegram.client() }
     private val geofenceStore = AndroidGeofenceStore(appContext)
 
@@ -335,7 +340,7 @@ class AppContainer(context: Context) {
             parking = AndroidParkingMemory(appContext),
             location = location,
             telegram = telegramClient,
-            memory = AppAgentMemory(journal, geofenceStore),
+            memory = AppAgentMemory(geofenceStore),
         ),
     )
 
@@ -419,6 +424,7 @@ class AppContainer(context: Context) {
         tinyAsrStatus = { tinyAsr.status() },
         telegramStatusText = { telegram.summary() },
         healthStatusText = { HealthSummary.statusText(health.cachedStatus()) },
+        telegramSecrets = telegramSecrets,
     )
 
     val controller = AssistantController(

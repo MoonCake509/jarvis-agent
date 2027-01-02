@@ -114,7 +114,15 @@ class TinyAsrRecognizer(
 
     override val listening: Boolean get() = running
 
-    override fun start(language: String) {
+    override fun start(language: String) = startCapture(language, held = false)
+
+    /**
+     * Кнопка удерживается (блок 21, M7): конец записи — только по отпусканию
+     * ([stop]) или по предельной длине [TinyAsrEndpointing.hold].
+     */
+    override fun startHeld(language: String) = startCapture(language, held = true)
+
+    private fun startCapture(language: String, held: Boolean) {
         if (running) return
         cancelled = false
         val code = TinyAsrModels.baseLanguage(language).ifBlank { DEFAULT_LANGUAGE }
@@ -130,12 +138,13 @@ class TinyAsrRecognizer(
             return
         }
         val transcript = TinyAsrTranscript()
+        val rules = if (held) TinyAsrEndpointing.hold() else endpointing
         running = true
         worker = Thread {
             try {
                 val chunk = maxOf(1, engine.chunkMillis * MicrophoneAudio.SAMPLE_RATE / 1000)
                 val buffer = FloatArray(chunk)
-                val tracker = TinyAsrEndpointTracker(endpointing)
+                val tracker = TinyAsrEndpointTracker(rules)
                 while (running) {
                     val read = audio.read(buffer)
                     if (read <= 0) break
@@ -143,7 +152,8 @@ class TinyAsrRecognizer(
                     val events = session.push(pcm)
                     emitAll(transcript.accept(events))
                     val timeout = tracker.accept(pcm, read * 1000L / MicrophoneAudio.SAMPLE_RATE)
-                    val ended = events.any { event ->
+                    // В кнопочном режиме сигнал движка запись не обрывает: конец — по отпусканию.
+                    val ended = !held && events.any { event ->
                         event is TinyAsrEvent.EndOfTurn && event.probability > END_OF_TURN_PROBABILITY
                     }
                     // Сигнал движка до первого слова не считаем концом фразы:
@@ -169,6 +179,7 @@ class TinyAsrRecognizer(
         }
     }
 
+    /** Отпустили кнопку: запись заканчивается, фраза досказывается. */
     override fun stop() {
         running = false
     }

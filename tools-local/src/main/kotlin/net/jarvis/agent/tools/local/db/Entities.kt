@@ -1,5 +1,6 @@
 package net.jarvis.agent.tools.local.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -15,6 +16,8 @@ data class AlarmEntity(
     val dateEpochDay: Long?,
     val skipEpochDay: Long?,
     val createdAtMillis: Long,
+    /** Явный признак разового будильника без даты (блок 21, M7). */
+    @ColumnInfo(defaultValue = "0") val oneShot: Boolean,
 )
 
 @Entity(tableName = "timers")

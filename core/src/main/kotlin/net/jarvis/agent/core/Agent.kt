@@ -21,7 +21,13 @@ sealed class Utterance {
         val confidence: Double = 1.0,
         val intent: Intent? = null,
     ) : Utterance()
-    data class Meta(val utteranceId: String, val phrase: String, val kind: MetaKind) : Utterance()
+    /** Уверенность распознавания фразы тоже важна: гейт переспрашивает при низкой. */
+    data class Meta(
+        val utteranceId: String,
+        val phrase: String,
+        val kind: MetaKind,
+        val confidence: Double = 1.0,
+    ) : Utterance()
 
     /** Правка ожидающего действия: «Исправь: не Елена, а Ольга». */
     data class Correction(
@@ -101,6 +107,7 @@ class Agent(
             startedAtMillis = clock.nowMillis(),
             remaining = current.remaining,
             record = current.record,
+            undo = current.undo,
         )
         pending = updated
         return updated.deadlineMillis
@@ -217,7 +224,7 @@ class Agent(
             is Utterance.Clarify -> handleClarify(utterance, record)
             is Utterance.Meta -> {
                 waiting = null
-                handleMeta(utterance, record)
+                handleMeta(utterance, device, record)
             }
             is Utterance.Command -> {
                 val waitingNow = waiting
@@ -322,7 +329,7 @@ class Agent(
     }
 
     private suspend fun resolveTimeout(p: PendingConfirmation, device: DeviceState): AgentReply {
-        return if (p.request.mode == ConfirmMode.COUNTDOWN) {
+        return if (p.request.mode == ConfirmMode.COUNTDOWN && p.undo == null) {
             writeJournal(p.intent, p.request.level, "подтверждение: отсчёт прошёл", p.request.prompt, p.record)
             runSteps(listOf(p.intent) + p.remaining, device, p.record, confirmed = p.intent)
         } else {
@@ -347,7 +354,7 @@ class Agent(
         return when (u.answer) {
             ConfirmationAnswer.YES -> {
                 writeJournal(p.intent, p.request.level, "подтверждено: да", p.request.prompt, p.record)
-                runSteps(listOf(p.intent) + p.remaining, device, p.record, confirmed = p.intent)
+                runSteps(listOf(p.intent) + p.remaining, device, p.record, confirmed = p.intent, undoEntry = p.undo)
             }
             ConfirmationAnswer.NO -> {
                 writeJournal(p.intent, p.request.level, "отменено: «нет»", "Отменено владельцем.", p.record)
@@ -396,7 +403,7 @@ class Agent(
         return runSteps(listOf(intent) + intent.then, device, record)
     }
 
-    private suspend fun handleMeta(u: Utterance.Meta, record: Boolean): AgentReply {
+    private suspend fun handleMeta(u: Utterance.Meta, device: DeviceState, record: Boolean): AgentReply {
         return when (u.kind) {
             MetaKind.SILENCE_JOURNAL -> {
                 silenceNext = true
@@ -404,7 +411,7 @@ class Agent(
                 writeRawJournal(u.utteranceId, u.phrase, "meta: не записывать", 1.0, 1, "не записывать следующую фразу", message, record)
                 AgentReply.Done(message, 1)
             }
-            MetaKind.UNDO_LAST -> undoLast(u, record)
+            MetaKind.UNDO_LAST -> undoLast(u, device, record)
         }
     }
 
@@ -430,9 +437,10 @@ class Agent(
             return AgentReply.AskAgain(message, AskReason.AMBIGUOUS)
         }
         pending = null
-        JarvisLog.i("agent", "правка: " + p.intent.toolId + " «" + u.from + "» → «" + u.to + "»")
+        // Блок 21 (H1): в logcat уходит только инструмент, без текста правки.
+        JarvisLog.i("agent", "правка: " + p.intent.toolId)
         writeJournal(p.intent, p.request.level, "исправлено владельцем", "Было: " + p.request.prompt, p.record)
-        return runSteps(listOf(corrected) + p.remaining, device, record)
+        return runSteps(listOf(corrected) + p.remaining, device, record, undoEntry = p.undo)
     }
 
     /** Заменяет текстовые аргументы, совпавшие с «откуда», и пересчитывает ключ имени. */
@@ -473,46 +481,92 @@ class Agent(
         return nameNormalizer.canonical(value) == nameNormalizer.canonical(from)
     }
 
-    private suspend fun undoLast(u: Utterance.Meta, record: Boolean): AgentReply {
-        val entry = undo.pop()
+    /**
+     * «Отмени последнее действие» идёт тем же путём, что и команда: гейт →
+     * подтверждение → исполнитель → проверка → журнал (блок 21, B1). Запись
+     * стека снимается только при попытке выполнения: отказ гейта (заблокированный
+     * экран, офлайн), «нет» владельца и тишина её не тратят.
+     */
+    private suspend fun undoLast(u: Utterance.Meta, device: DeviceState, record: Boolean): AgentReply {
+        val done = ledger.recall(u.utteranceId, UNDO_LEDGER_KEY)
+        if (done != null) {
+            val message = "Уже отменил: " + done.result.message
+            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "повтор: отмена не повторялась", message, record)
+            return AgentReply.Repeated(message)
+        }
+        val waitingConfirmation = pending
+        if (waitingConfirmation != null) {
+            pending = null
+            writeJournal(
+                waitingConfirmation.intent,
+                waitingConfirmation.request.level,
+                "отменено: пришла новая команда",
+                "Подтверждение снято.",
+                waitingConfirmation.record,
+            )
+        }
+        val entry = undo.peek()
         if (entry == null) {
             val message = "Нечего отменять."
             writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: стек пуст", message, record)
             return AgentReply.Nothing(message)
         }
-        val tool = registry.byId(entry.inverse.toolId)
-        if (tool == null) {
+        if (registry.byId(entry.inverse.toolId) == null) {
+            undo.pop()
             val message = "Не могу отменить: инструмент " + entry.inverse.toolId + " не зарегистрирован."
             writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: нет инструмента", message, record)
             return AgentReply.Failed(message)
         }
+        val inverse = Intent(
+            toolId = entry.inverse.toolId,
+            args = entry.inverse.args,
+            confidence = u.confidence,
+            utteranceId = u.utteranceId,
+            phrase = u.phrase,
+        )
+        return runSteps(listOf(inverse), device, record, undoEntry = entry)
+    }
+
+    /**
+     * Обратное действие после решения гейта. Запись стека снимается только
+     * здесь, новая запись не кладётся: отмена отмены не предусмотрена.
+     */
+    private suspend fun runUndo(
+        entry: UndoEntry,
+        intent: Intent,
+        tool: Tool,
+        level: Int,
+        record: Boolean,
+    ): AgentReply {
+        if (undo.peek() === entry) undo.pop()
         val result = try {
-            tool.execute(entry.inverse.args, u.utteranceId)
+            tool.execute(intent.args, intent.utteranceId)
         } catch (e: Exception) {
             ToolResult(
                 ok = false,
-                message = "Не получилось отменить: " + (e.message ?: e.javaClass.simpleName),
+                message = e.message ?: e.javaClass.simpleName,
                 failure = e.javaClass.simpleName,
             )
         }
         if (!result.ok) {
             val message = "Не получилось отменить: " + result.message
-            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: ошибка", message, record)
+            writeJournal(intent, level, "отмена: ошибка", message, record)
             return AgentReply.Failed(message)
         }
         val verified = try {
-            tool.verify(entry.inverse.args)
+            tool.verify(intent.args)
         } catch (e: Exception) {
             false
         }
+        ledger.remember(intent.utteranceId, UNDO_LEDGER_KEY, LedgerRecord(result, verified))
         if (!verified) {
             val message = "Отменил, но проверить результат не удалось."
-            writeRawJournal(u.utteranceId, u.phrase, "meta: отмена", 1.0, 1, "отмена: проверка не прошла", message, record)
+            writeJournal(intent, level, "отмена: проверка не прошла", message, record)
             return AgentReply.Failed(message)
         }
         val message = "Отменил: " + result.message
-        writeRawJournal(u.utteranceId, u.phrase, "meta: отмена " + entry.inverse.toolId, 1.0, 1, "отменено", message, record)
-        return AgentReply.Done(message, 1)
+        writeJournal(intent, level, "отменено", message, record)
+        return AgentReply.Done(message, level, undoAvailable = undo.size() > 0)
     }
 
     /**
@@ -524,12 +578,17 @@ class Agent(
         device: DeviceState,
         record: Boolean,
         confirmed: Intent? = null,
+        undoEntry: UndoEntry? = null,
     ): AgentReply {
         if (steps.isEmpty()) return AgentReply.Nothing("Нечего выполнять.")
         var last: AgentReply = AgentReply.Nothing("Нечего выполнять.")
         for (index in steps.indices) {
             val intent = steps[index]
-            val decided = gate.decide(intent, device)
+            val decided = if (undoEntry != null) {
+                gate.decideInverse(intent, device, undoEntry.level, undoEntry.phrase)
+            } else {
+                gate.decide(intent, device)
+            }
             val decision = if (intent === confirmed && decided is GateDecision.Confirm) {
                 GateDecision.Act(decided.tool, decided.request.level)
             } else {
@@ -537,6 +596,21 @@ class Agent(
             }
             when (decision) {
                 is GateDecision.AskAgain -> {
+                    if (undoEntry != null) {
+                        if (decision.reason == AskReason.LOW_CONFIDENCE) {
+                            // Фраза расслышана неуверенно: запись остаётся в стеке,
+                            // ждём повтора. Уточнение не заводим — иначе обратное
+                            // действие ушло бы в обход стека и гейта.
+                            writeJournal(intent, -1, "отмена: " + decision.reason.name, decision.message, record)
+                            return AgentReply.AskAgain(decision.message, decision.reason)
+                        }
+                        // Обратное действие не уточняется на лету: запись стека
+                        // нельзя выполнить «другим» инструментом или аргументами.
+                        if (this.undo.peek() === undoEntry) this.undo.pop()
+                        val message = "Не получилось отменить: " + decision.message
+                        writeJournal(intent, -1, "отмена: " + decision.reason.name, message, record)
+                        return AgentReply.Failed(message)
+                    }
                     writeJournal(intent, -1, "переспрос: " + decision.reason.name, decision.message, record)
                     if (pending == null && clarifications != null &&
                         (decision.optionIds.isNotEmpty() || decision.allowAll)
@@ -560,7 +634,7 @@ class Agent(
                 }
                 is GateDecision.Confirm -> {
                     val remaining = steps.drop(index + 1)
-                    val created = PendingConfirmation(intent, decision.request, clock.nowMillis(), remaining, record)
+                    val created = PendingConfirmation(intent, decision.request, clock.nowMillis(), remaining, record, undoEntry)
                     pending = created
                     writeJournal(intent, decision.request.level, "ожидаю подтверждение", decision.request.prompt, record)
                     return AgentReply.AskConfirmation(
@@ -571,7 +645,11 @@ class Agent(
                     )
                 }
                 is GateDecision.Act -> {
-                    val reply = runTool(intent, decision.tool, decision.level, record)
+                    val reply = if (undoEntry != null) {
+                        runUndo(undoEntry, intent, decision.tool, decision.level, record)
+                    } else {
+                        runTool(intent, decision.tool, decision.level, record)
+                    }
                     if (reply !is AgentReply.Done) return reply
                     last = reply
                 }
@@ -623,11 +701,13 @@ class Agent(
                 writeJournal(intent, level, "уточнение: выбор", ask.question, record)
                 return AgentReply.AskAgain(ask.question, AskReason.AMBIGUOUS)
             }
-            JarvisLog.w("agent", "ошибка выполнения " + intent.toolId + ": " + result.message)
+            // Блок 21 (H1): текст ответа в logcat не уходит.
+            JarvisLog.w("agent", "ошибка выполнения " + intent.toolId)
             writeJournal(intent, level, "ошибка выполнения", result.message, record)
             return AgentReply.Failed(result.message, result.failure)
         }
-        JarvisLog.i("agent", "выполнено " + intent.toolId + " (уровень " + level + "): " + result.message)
+        // Блок 21 (H1): текст ответа в logcat не уходит.
+        JarvisLog.i("agent", "выполнено " + intent.toolId + " (уровень " + level + ")")
 
         val verified = try {
             tool.verify(intent.args)
@@ -694,5 +774,10 @@ class Agent(
                 result = result,
             ),
         )
+    }
+
+    private companion object {
+        /** Ключ идемпотентности отмены: одна фраза отменяет не больше одного действия. */
+        const val UNDO_LEDGER_KEY = "agent.undo"
     }
 }

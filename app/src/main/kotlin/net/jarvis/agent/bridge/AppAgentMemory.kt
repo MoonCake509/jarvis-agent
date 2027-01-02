@@ -1,6 +1,5 @@
 package net.jarvis.agent.bridge
 
-import net.jarvis.agent.core.Journal
 import net.jarvis.agent.core.tools.AgentMemory
 import net.jarvis.agent.core.tools.MemoryFact
 import net.jarvis.agent.tools.system.GeofencePlace
@@ -9,33 +8,21 @@ import net.jarvis.agent.tools.system.GeofenceTransition
 import java.util.Locale
 
 /**
- * Что агент хранит о владельце: записи журнала, запомненные места и геозоны.
- * Профиль не ведётся: факты собираются только из того, что агент записал сам
- * по командам владельца.
+ * Что агент хранит о владельце: запомненные места и геозоны. Профиль не ведётся:
+ * факты собираются только из того, что агент записал сам по командам владельца.
+ *
+ * Журнала здесь нет намеренно (блок 21, H1): записи журнала — это личный текст
+ * фраз, и в память модели они не попадают.
  */
 class AppAgentMemory(
-    private val journal: Journal,
     private val geofences: GeofenceStore,
 ) : AgentMemory {
 
     override suspend fun facts(): List<MemoryFact> {
         val facts = mutableListOf<MemoryFact>()
-        journalFacts(facts)
         placeFacts(facts)
         zoneFacts(facts)
         return facts
-    }
-
-    private suspend fun journalFacts(facts: MutableList<MemoryFact>) {
-        val size = journal.size()
-        if (size <= 0) return
-        val last = journal.recent(1).firstOrNull()
-        val text = if (last == null) {
-            "в журнале записей: " + size
-        } else {
-            "в журнале записей: " + size + ", последняя — «" + last.phrase + "»"
-        }
-        facts += MemoryFact("Журнал", text)
     }
 
     private suspend fun placeFacts(facts: MutableList<MemoryFact>) {

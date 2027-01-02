@@ -15,13 +15,14 @@ sealed class AlarmAfterFire {
 }
 
 /**
- * Правила после срабатывания будильника (блок 17, уточнено в блоке 20):
+ * Правила после срабатывания будильника (блок 17, уточнено в блоке 20 и 21):
  * повторяющийся переставляется на следующее срабатывание, разовый выключается.
  *
- * Повторяющийся — только будильник с днями недели (`daysMask != 0`:
- * «каждый день» — 0b1111111, «по будням» — 0b0011111). Разовый — будильник
- * с датой и будильник «просто на время» без дней недели («на 7 утра»,
- * «через минуту»): он звонит один раз и выключается.
+ * Повторяющийся — будильник с днями недели (`daysMask != 0`: «каждый день» —
+ * 0b1111111, «по будням» — 0b0011111) и старый будильник 1.1.0/1.1.1 без даты,
+ * без дней недели и без признака [Alarm.oneShot] (он звонил ежедневно).
+ * Разовый — будильник с датой и будильник «просто на время» с явным признаком
+ * `oneShot` («на 7 утра», «через минуту»): он звонит один раз и выключается.
  */
 object AlarmFiring {
 
@@ -29,7 +30,8 @@ object AlarmFiring {
         alarm == null || !alarm.enabled -> AlarmAfterFire.Ignore
         alarm.dateEpochDay != null -> AlarmAfterFire.Disable(alarm.copy(enabled = false))
         alarm.daysMask != 0 -> AlarmAfterFire.Reschedule(alarm)
-        else -> AlarmAfterFire.Disable(alarm.copy(enabled = false))
+        alarm.oneShot -> AlarmAfterFire.Disable(alarm.copy(enabled = false))
+        else -> AlarmAfterFire.Reschedule(alarm)
     }
 
     /** Применить правило к хранилищу и планировщику. Возвращает, что сделано. */
@@ -64,10 +66,11 @@ object AlarmCacheCodec {
         alarm.skipEpochDay?.toString() ?: "",
         alarm.createdAtMillis.toString(),
         alarm.label.replace('\t', ' ').replace('\n', ' '),
+        alarm.oneShot.toString(),
     ).joinToString(SEP)
 
     fun decode(text: String): Alarm? {
-        val p = text.split(SEP, limit = 9)
+        val p = text.split(SEP, limit = 10)
         if (p.size < 9) return null
         val id = p[0].toLongOrNull() ?: return null
         val hour = p[1].toIntOrNull() ?: return null
@@ -83,6 +86,8 @@ object AlarmCacheCodec {
             skipEpochDay = p[6].toLongOrNull(),
             createdAtMillis = p[7].toLongOrNull() ?: 0L,
             label = p[8],
+            // Старые строки кэша признака не содержат: такой будильник — не разовый.
+            oneShot = p.getOrNull(9)?.toBooleanStrictOrNull() ?: false,
         )
     }
 }

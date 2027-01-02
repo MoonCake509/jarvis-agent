@@ -26,6 +26,7 @@ from .web_auth import (
     SESSION_COOKIE,
     create_session,
     drop_session,
+    forwarded_proto,
     has_valid_session,
     login_retry_after,
     register_failed_login,
@@ -48,6 +49,27 @@ def _page(name: str) -> HTMLResponse:
     if not path.exists():
         raise not_found("Страница веб-клиента не найдена")
     return HTMLResponse(path.read_text(encoding="utf-8"))
+
+
+def _cookie_secure(request: Request, settings) -> bool:
+    """Блок 21 (M1): флаг Secure для сессионной cookie.
+
+    За TLS-терминацией (Caddy) схема запроса к серверу — http, хотя браузер
+    общается по https, и cookie без Secure уезжала бы по открытому соединению.
+
+    Режимы `JARVIS_COOKIE_SECURE`:
+    * `auto` (по умолчанию) — Secure, если схема запроса https либо доверенный
+      прокси сообщил `X-Forwarded-Proto: https`;
+    * `true` / `false` — безусловно.
+    """
+    mode = str(getattr(settings, "cookie_secure", "auto") or "auto").strip().lower()
+    if mode == "true":
+        return True
+    if mode == "false":
+        return False
+    if request.url.scheme == "https":
+        return True
+    return forwarded_proto(request) == "https"
 
 
 def _login_page_with_error(message: str, status_code: int = 401) -> HTMLResponse:
@@ -120,8 +142,9 @@ async def web_login(request: Request, settings=Depends(get_settings)):
         resp: Response = JSONResponse({"ok": True})
     else:
         resp = RedirectResponse("/web/", status_code=303)
-    # Secure ставится только при https: по http браузер отбросил бы cookie.
-    secure = request.url.scheme == "https"
+    # Secure ставится при https либо по X-Forwarded-Proto от доверенного прокси
+    # (блок 21, M1): по http браузер отбросил бы cookie.
+    secure = _cookie_secure(request, settings)
     resp.set_cookie(
         SESSION_COOKIE, sid, httponly=True, samesite="lax", secure=secure, path="/"
     )

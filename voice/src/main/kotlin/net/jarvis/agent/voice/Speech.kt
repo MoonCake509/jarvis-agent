@@ -19,7 +19,19 @@ sealed class SttEvent {
 interface SpeechToText {
     val events: Flow<SttEvent>
     val listening: Boolean
+
+    /** Запись без кнопки «отпустил»: фраза заканчивается сама — по тишине и сигналу движка. */
     fun start(language: String = "ru-RU")
+
+    /**
+     * Кнопка удерживается (блок 21, M7): конец фразы — только по отпусканию
+     * ([stop]) и по предельной длине записи. Тишина и сигнал движка «end-of-turn»
+     * запись не обрывают. Реализации без отдельного режима ведут себя как при [start].
+     */
+    fun startHeld(language: String = "ru-RU") {
+        start(language)
+    }
+
     fun stop()
     fun cancel()
 }

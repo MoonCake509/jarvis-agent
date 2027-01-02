@@ -93,6 +93,8 @@ class AlarmCreateTool(
                 dateEpochDay = dateEpochDay,
                 label = label,
                 createdAtMillis = clock.nowMillis(),
+                // Блок 21 (M7): разовый будильник без даты помечается явно.
+                oneShot = daysMask == 0 && dateEpochDay == null,
             ),
         )
         val refusal = scheduleRefusal(scheduler.scheduleAlarm(created))
@@ -164,6 +166,7 @@ class AlarmDisableTool(
         category = ToolCategory.TIME,
         args = ArgsSchema.of(
             ArgField("id", ArgType.NUMBER, required = false),
+            ArgField("ids", ArgType.TEXT_LIST, required = false),
             ArgField("dayEpochDay", ArgType.NUMBER, required = false),
             ArgField("hour", ArgType.NUMBER, required = false),
             ArgField("minute", ArgType.NUMBER, required = false),
@@ -186,7 +189,7 @@ class AlarmDisableTool(
     }
 
     override suspend fun clarify(args: Args): Clarification? {
-        if (args.has("id") || args.flag("all") == true) return null
+        if (args.has("id") || args.has("ids") || args.flag("all") == true) return null
         val targets = resolve(args)
         if (targets.size <= 1) return null
         val options = ChoiceLabels.distinct(targets.map { TimeFormat.time(it.hour, it.minute) })
@@ -242,6 +245,13 @@ class AlarmDisableTool(
     private suspend fun resolve(args: Args): List<Alarm> {
         val id = args.number("id")
         if (id != null) return listOfNotNull(store.alarm(id)?.takeIf { it.enabled })
+        // Обратное действие для «включи будильники»: отключить именно те, что включали.
+        val ids = args.textList("ids")
+        if (ids != null) {
+            return ids.mapNotNull { it.toLongOrNull() }
+                .mapNotNull { store.alarm(it) }
+                .filter { it.enabled }
+        }
         val now = now()
         val day = args.number("dayEpochDay")?.let { LocalDate.ofEpochDay(it) }
         val hour = args.number("hour")?.toInt()

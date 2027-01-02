@@ -8,6 +8,8 @@ data class TinyAsrModelEntry(
     val languages: List<String>,
     val model: String,
     val version: Int,
+    /** Ожидаемый SHA-256 архива из models.json; null — берётся из листинга релиза. */
+    val sha256: String? = null,
 ) {
 
     /** Имя распакованного файла, как его ждёт tinyasr_load_file. */
@@ -37,7 +39,7 @@ object TinyAsrModels {
             val model = item.getString("model") ?: return@mapNotNull null
             val version = item.getLong("version")?.toInt() ?: return@mapNotNull null
             if (languages.isEmpty() || model.isBlank()) return@mapNotNull null
-            TinyAsrModelEntry(languages, model, version)
+            TinyAsrModelEntry(languages, model, version, item.getString("sha256"))
         }
     }
 

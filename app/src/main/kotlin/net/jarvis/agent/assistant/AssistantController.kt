@@ -18,6 +18,7 @@ import net.jarvis.agent.core.Clock
 import net.jarvis.agent.core.ConfirmMode
 import net.jarvis.agent.core.ConfirmationAnswer
 import net.jarvis.agent.core.DeviceState
+import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.core.Journal
 import net.jarvis.agent.core.JournalEntry
 import net.jarvis.agent.core.MetaKind
@@ -76,6 +77,11 @@ class AssistantController(
     private val fallback: FallbackRouter? = null,
     /** Сколько ждать, пока вопрос без озвучки появится на экране (блок 20). */
     private val promptShownSettleMillis: Long = PROMPT_SHOWN_SETTLE_MILLIS,
+    /**
+     * Страховка открытия окна (блок 21): сколько ждать сигнала «озвучка закончена»,
+     * если движок синтеза его не пришлёт.
+     */
+    private val promptSpokenFallbackMillis: Long = PROMPT_SPOKEN_FALLBACK_MILLIS,
 ) {
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -84,8 +90,12 @@ class AssistantController(
     private var counter = 0L
     private var confirmationJob: Job? = null
     private var promptJob: Job? = null
+    private var promptFallbackJob: Job? = null
     private var clarificationJob: Job? = null
     private var lastSpoken: String? = null
+
+    /** Окно подтверждения уже открыто для этой фразы: второй раз не переоткрываем. */
+    private var windowOpenedFor: String? = null
 
     private val session = ListeningSession(
         onPhrase = { text, confidence -> submit(text, confidence) },
@@ -107,9 +117,10 @@ class AssistantController(
      * отсчёт подтверждения: на уровне 2 действие отменяется, на уровне 3
      * окно ждёт ответа голосом, пока идёт прослушивание.
      */
-    fun startListening() {
+    fun startListening(hold: Boolean = true) {
         tts.stop()
-        promptJob?.cancel()
+        cancelPromptWaiting()
+        windowOpenedFor = null
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         val pending = agent.pendingConfirmation()
@@ -129,7 +140,9 @@ class AssistantController(
         }
         session.reset()
         _state.update { it.copy(listening = true, partial = "") }
-        stt.start()
+        // Блок 21 (M7): кнопка удерживается — конец фразы по отпусканию; виджет,
+        // плитка и ассистент — запись заканчивается сама по тишине.
+        if (hold) stt.startHeld() else stt.start()
     }
 
     /** Отпустили кнопку: фраза досказывается и уходит агенту. */
@@ -147,7 +160,8 @@ class AssistantController(
         tts.stop()
         stt.cancel()
         session.reset()
-        promptJob?.cancel()
+        cancelPromptWaiting()
+        windowOpenedFor = null
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         val dropped = agent.dropWaiting()
@@ -263,7 +277,7 @@ class AssistantController(
     }
 
     private fun answer(answer: ConfirmationAnswer, phrase: String) {
-        promptJob?.cancel()
+        cancelPromptWaiting()
         confirmationJob?.cancel()
         val pending = agent.pendingConfirmation()
         counter += 1
@@ -274,6 +288,7 @@ class AssistantController(
     }
 
     private fun applyReply(reply: AgentReply) {
+        windowOpenedFor = null
         when (reply) {
             is AgentReply.AskConfirmation -> {
                 val utteranceId = agent.pendingConfirmation()?.intent?.utteranceId ?: ""
@@ -297,6 +312,7 @@ class AssistantController(
                     tts.speak(reply.prompt) {
                         onPromptSpoken(utteranceId)
                     }
+                    armPromptFallback(utteranceId)
                 } else {
                     // Синтез не готов (блок 20): озвучки не будет, вопрос уже
                     // показан текстом — отсчёт начнётся после того, как он
@@ -327,8 +343,29 @@ class AssistantController(
      * командой) ничего не делает.
      */
     private fun onPromptSpoken(utteranceId: String) {
-        promptJob?.cancel()
+        cancelPromptWaiting()
         promptJob = scope.launch { startConfirmationWindow(utteranceId) }
+    }
+
+    /**
+     * Страховка (блок 21): движок синтеза может не сообщить о конце озвучки —
+     * нет голоса, звук выключен, движок завис. Тогда окно всё равно открывается
+     * по таймеру: подтверждение не должно висеть без срока. Настоящий сигнал
+     * движка приходит раньше и страховку снимает.
+     */
+    private fun armPromptFallback(utteranceId: String) {
+        promptFallbackJob?.cancel()
+        promptFallbackJob = scope.launch {
+            delay(promptSpokenFallbackMillis)
+            JarvisLog.w("assistant", "синтез не сообщил о конце озвучки: окно открыто по страховке")
+            onPromptSpoken(utteranceId)
+        }
+    }
+
+    /** Снять оба ожидания открытия окна: сигнал синтеза и страховку. */
+    private fun cancelPromptWaiting() {
+        promptJob?.cancel()
+        promptFallbackJob?.cancel()
     }
 
     /**
@@ -336,7 +373,7 @@ class AssistantController(
      * вопрос появится на экране — ждём кадр и только потом открываем окно.
      */
     private fun onPromptShown(utteranceId: String) {
-        promptJob?.cancel()
+        cancelPromptWaiting()
         promptJob = scope.launch {
             delay(promptShownSettleMillis)
             startConfirmationWindow(utteranceId)
@@ -345,9 +382,13 @@ class AssistantController(
 
     /** Открыть окно подтверждения: дедлайн считается от этого момента. */
     private suspend fun startConfirmationWindow(utteranceId: String) {
+        // Окно открывается один раз на фразу: запоздалый сигнал синтеза или
+        // страховка не должны переносить дедлайн и продлевать ожидание.
+        if (windowOpenedFor == utteranceId) return
         val deadline = agent.confirmationPromptFinished(utteranceId) ?: return
         val current = agent.pendingConfirmation() ?: return
         if (current.intent.utteranceId != utteranceId) return
+        windowOpenedFor = utteranceId
         _state.update { state ->
             val ui = state.confirmation
             if (ui != null && ui.utteranceId == utteranceId) {
@@ -393,7 +434,7 @@ class AssistantController(
         undoAvailable: Boolean = false,
         exactAlarmPermissionNeeded: Boolean = false,
     ) {
-        promptJob?.cancel()
+        cancelPromptWaiting()
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         _state.update {
@@ -441,5 +482,11 @@ class AssistantController(
 
         /** Пауза перед открытием окна, когда вопрос не озвучен: кадр успевает нарисоваться. */
         const val PROMPT_SHOWN_SETTLE_MILLIS = 250L
+
+        /**
+         * Страховка открытия окна: столько ждём сигнала «озвучка закончена»,
+         * если движок синтеза его не пришлёт (блок 21).
+         */
+        const val PROMPT_SPOKEN_FALLBACK_MILLIS = 15_000L
     }
 }

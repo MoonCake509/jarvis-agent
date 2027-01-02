@@ -23,13 +23,18 @@ class SpeechEngineTest {
         override val events: Flow<SttEvent> = _events.asSharedFlow()
 
         var started = 0
+        var held = 0
         var stopped = 0
         var cancelled = 0
 
-        override val listening: Boolean get() = started > stopped
+        override val listening: Boolean get() = started + held > stopped
 
         override fun start(language: String) {
             started += 1
+        }
+
+        override fun startHeld(language: String) {
+            held += 1
         }
 
         override fun stop() {
@@ -84,6 +89,17 @@ class SpeechEngineTest {
 
         assertEquals(1, system.started)
         assertEquals(1, offline.started)
+    }
+
+    @Test
+    fun switcherForwardsHeldStart() = runTest {
+        val engine = FakeSpeechToText()
+        val switch = SwitchingSpeechToText(CoroutineScope(UnconfinedTestDispatcher(testScheduler))) { engine }
+
+        switch.startHeld("ru-RU")
+
+        assertEquals(1, engine.held)
+        assertEquals(0, engine.started)
     }
 
     @Test

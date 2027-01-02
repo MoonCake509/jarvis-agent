@@ -20,7 +20,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         JournalEntity::class,
         SyncMetaEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class JarvisDatabase : RoomDatabase() {
@@ -29,7 +29,7 @@ abstract class JarvisDatabase : RoomDatabase() {
 
     companion object {
 
-        const val VERSION = 3
+        const val VERSION = 4
         const val DB_NAME = "jarvis.db"
 
         /** Блок 2: таблица списков (пустой список существует без пунктов). */
@@ -53,6 +53,20 @@ abstract class JarvisDatabase : RoomDatabase() {
         }
 
         /**
+         * Блок 21 (M7): признак разового будильника и миграция старых ежедневных.
+         * Старые будильники без даты и без дней недели (1.1.0/1.1.1) становятся
+         * «каждый день», новые разовые получают явный признак `oneShot`.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(JarvisSchema.ADD_ALARM_ONE_SHOT)
+                db.execSQL(JarvisSchema.MARK_CHANGED_ALARMS_DIRTY)
+                db.execSQL(JarvisSchema.LEGACY_ALARMS_DAILY)
+                db.execSQL(JarvisSchema.NEW_ALARMS_ONE_SHOT)
+            }
+        }
+
+        /**
          * passphrase != null — база открывается через SQLCipher (блок 18):
          * ключ передаётся в Room через SupportOpenHelperFactory.
          *
@@ -67,7 +81,7 @@ abstract class JarvisDatabase : RoomDatabase() {
                 error("encrypted db opened without key")
             }
             val builder = Room.databaseBuilder(app, JarvisDatabase::class.java, DB_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             if (passphrase != null) builder.openHelperFactory(SupportOpenHelperFactory(passphrase))
             return builder.build()
         }

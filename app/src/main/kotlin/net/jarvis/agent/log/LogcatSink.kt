@@ -21,10 +21,14 @@ class LogcatSink : LogSink {
             LogLevel.ERROR -> Log.ERROR
         }
 
+        /**
+         * Текст исключения в logcat не уходит (блок 21, H1): в сообщениях ошибок
+         * бывает личный текст фразы. Остаётся только класс исключения.
+         */
         fun format(message: String, error: Throwable?): String = if (error == null) {
             message
         } else {
-            message + " (" + error.javaClass.simpleName + ": " + error.message + ")"
+            message + " (" + error.javaClass.simpleName + ")"
         }
     }
 }

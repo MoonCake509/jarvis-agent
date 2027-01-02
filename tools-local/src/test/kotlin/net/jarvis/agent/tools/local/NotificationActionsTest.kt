@@ -315,7 +315,7 @@ class NotificationActionsTest {
     @Test
     fun disableAfterOneShotAlarmFiredIsNoOp() {
         runBlocking {
-            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0))
+            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, oneShot = true))
             val plan = AlarmFiring.persist(alarm.id, store, scheduler)
 
             assertTrue(plan is AlarmAfterFire.Disable)
@@ -333,7 +333,7 @@ class NotificationActionsTest {
     @Test
     fun snoozeAfterOneShotAlarmFiredCreatesNewOneShot() {
         runBlocking {
-            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, label = "Подъём"))
+            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, label = "Подъём", oneShot = true))
             AlarmFiring.persist(alarm.id, store, scheduler)
 
             val result = actions.perform(NotificationAction.ALARM_SNOOZE, alarm.id)

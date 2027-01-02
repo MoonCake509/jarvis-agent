@@ -2,7 +2,9 @@
 
 import email
 import imaplib
+import logging
 import smtplib
+import ssl
 from email.header import decode_header, make_header
 from email.message import EmailMessage
 from email.utils import parsedate_to_datetime, parseaddr
@@ -10,6 +12,8 @@ from email.utils import parsedate_to_datetime, parseaddr
 from ..config import Settings
 from ..utils import iso_dt
 from .source import AttachmentInfo, MailNotConfigured, MailSource, MailUnavailable, Message
+
+log = logging.getLogger("jarvis.mail")
 
 
 def _decode_header(value) -> str:
@@ -104,6 +108,16 @@ def parse_raw_message(uid: str, raw: bytes, flags: str = "") -> Message:
         attachments=attachments,
         snippet=snippet,
     )
+
+
+def connection_is_encrypted(server) -> bool:
+    """Соединение с SMTP-сервером действительно зашифровано (блок 21, H3).
+
+    smtplib сам поднимает исключение, если сервер не ответил 220 на STARTTLS,
+    но проверка сокета остаётся страховкой: письмо не должно уйти открытым
+    текстом ни при каком ответе сервера.
+    """
+    return isinstance(getattr(server, "sock", None), ssl.SSLSocket)
 
 
 class ImapMailSource(MailSource):
@@ -246,6 +260,52 @@ class ImapMailSource(MailSource):
 
     # ----- SMTP -----
 
+    def _require_tls(self, server) -> None:
+        """Блок 21 (H3): STARTTLS обязателен, отказ — это отказ от отправки.
+
+        Раньше неудача STARTTLS гасилась (`except smtplib.SMTPException: pass`),
+        и письмо вместе с паролем уходило открытым текстом. Теперь отправка
+        прекращается; открытый текст допускается только при явном разрешении
+        владельца `JARVIS_SMTP_ALLOW_CLEARTEXT=true`.
+
+        В лог уходит только причина (класс исключения) — без пароля и без
+        текста письма.
+        """
+        allow_cleartext = bool(getattr(self.settings, "smtp_allow_cleartext", False))
+        failure = "соединение не зашифровано после STARTTLS"
+        encrypted = False
+        try:
+            server.starttls()
+            encrypted = connection_is_encrypted(server)
+        except Exception as exc:
+            failure = type(exc).__name__
+        if encrypted:
+            return
+        if allow_cleartext:
+            log.warning(
+                "SMTP %s:%s: STARTTLS не удался (%s); письмо отправляется открытым "
+                "текстом по разрешению JARVIS_SMTP_ALLOW_CLEARTEXT",
+                self.settings.smtp_host,
+                self.settings.smtp_port,
+                failure,
+            )
+            return
+        log.error(
+            "SMTP %s:%s: STARTTLS не удался (%s); письмо не отправлено",
+            self.settings.smtp_host,
+            self.settings.smtp_port,
+            failure,
+        )
+        try:
+            server.quit()
+        except Exception:
+            pass
+        raise MailUnavailable(
+            "SMTP: не удалось включить шифрование (STARTTLS), письмо не отправлено. "
+            "Проверьте настройки SMTP или явно разрешите открытый текст: "
+            "JARVIS_SMTP_ALLOW_CLEARTEXT=true"
+        )
+
     def send(self, to: str, subject: str, text: str) -> None:
         s = self.settings
         if not s.smtp_configured:
@@ -264,10 +324,7 @@ class ImapMailSource(MailSource):
                 server = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=20)
             else:
                 server = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20)
-                try:
-                    server.starttls()
-                except smtplib.SMTPException:
-                    pass
+                self._require_tls(server)
             try:
                 if s.smtp_user and s.smtp_password:
                     server.login(s.smtp_user, s.smtp_password)
@@ -278,6 +335,8 @@ class ImapMailSource(MailSource):
                 except Exception:
                     pass
         except MailNotConfigured:
+            raise
+        except MailUnavailable:
             raise
         except Exception as exc:
             raise MailUnavailable(f"Не удалось отправить письмо: {exc}")

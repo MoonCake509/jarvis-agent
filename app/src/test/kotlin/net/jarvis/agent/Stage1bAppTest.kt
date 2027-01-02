@@ -338,8 +338,9 @@ class Stage1bAppTest {
         assertEquals(android.util.Log.WARN, LogcatSink.priorityOf(LogLevel.WARN))
         assertEquals(android.util.Log.ERROR, LogcatSink.priorityOf(LogLevel.ERROR))
         assertEquals("запись", LogcatSink.format("запись", null))
+        // Блок 21 (H1): текст исключения в logcat не уходит, остаётся только класс.
         assertEquals(
-            "ошибка (IllegalStateException: сбой)",
+            "ошибка (IllegalStateException)",
             LogcatSink.format("ошибка", IllegalStateException("сбой")),
         )
     }

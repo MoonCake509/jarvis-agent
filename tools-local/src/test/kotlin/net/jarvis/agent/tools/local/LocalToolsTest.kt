@@ -102,6 +102,32 @@ class LocalToolsTest {
     }
 
     @Test
+    fun alarmEnableInverseDisablesExactlyThoseAlarms() {
+        runBlocking {
+            val first = store.addAlarm(Alarm(hour = 7, minute = 0, enabled = false))
+            val second = store.addAlarm(Alarm(hour = 8, minute = 25, enabled = false))
+            // Уже включён: «включи все» его не трогает, обратное действие — тоже.
+            val untouched = store.addAlarm(Alarm(hour = 9, minute = 30, enabled = true))
+            val enabled = AlarmEnableTool(store, scheduler).execute(Args.of("all" to ArgValue.Flag(true)), "u1")
+
+            assertTrue(enabled.ok)
+            val inverse = enabled.inverse!!
+            assertEquals("alarm.disable", inverse.toolId)
+            val disable = AlarmDisableTool(store, scheduler, clock)
+            assertTrue(disable.spec.args.validate(inverse.args).isEmpty())
+            assertNull(disable.clarify(inverse.args))
+
+            val disabled = disable.execute(inverse.args, "u2")
+
+            assertTrue(disabled.ok)
+            assertTrue(!store.alarm(first.id)!!.enabled)
+            assertTrue(!store.alarm(second.id)!!.enabled)
+            assertTrue(store.alarm(untouched.id)!!.enabled)
+            assertTrue(disable.verify(inverse.args))
+        }
+    }
+
+    @Test
     fun alarmCreateRejectsImpossibleTime() {
         runBlocking {
             val tool = AlarmCreateTool(store, scheduler, clock)

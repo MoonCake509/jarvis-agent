@@ -37,6 +37,7 @@ class IntentFactory {
             utteranceId = utteranceId,
             phrase = phrase,
             kind = if (parsed.kind == NluMetaKind.SILENCE_JOURNAL) MetaKind.SILENCE_JOURNAL else MetaKind.UNDO_LAST,
+            confidence = parsed.confidence,
         )
         is ParseResult.Correction -> Utterance.Correction(
             utteranceId = utteranceId,

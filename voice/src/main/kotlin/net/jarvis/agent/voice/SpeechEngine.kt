@@ -44,12 +44,17 @@ class SwitchingSpeechToText(
 
     override val listening: Boolean get() = active?.listening == true
 
-    override fun start(language: String) {
+    override fun start(language: String) = startWith(language, held = false)
+
+    /** Кнопка удерживается: режим передаётся выбранному движку (блок 21, M7). */
+    override fun startHeld(language: String) = startWith(language, held = true)
+
+    private fun startWith(language: String, held: Boolean) {
         val engine = select()
         active = engine
         forwarder?.cancel()
         forwarder = scope.launch { engine.events.collect { _events.emit(it) } }
-        engine.start(language)
+        if (held) engine.startHeld(language) else engine.start(language)
     }
 
     override fun stop() {

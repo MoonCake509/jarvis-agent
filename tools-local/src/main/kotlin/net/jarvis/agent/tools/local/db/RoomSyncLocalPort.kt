@@ -32,7 +32,22 @@ class RoomSyncLocalPort(
     override suspend fun pending(limit: Int): List<SyncRecord> {
         if (limit <= 0) return emptyList()
         backfillSyncMeta()
+        resendJournalWithoutText()
         return dao.dirtySyncMeta(limit).map { meta -> buildRecord(meta) }
+    }
+
+    /**
+     * Журнал уходит на сервер только метаданными (блок 21, H1). Записи, отправленные
+     * прежними версиями с текстом фразы, помечаем к отправке заново: сервер перезапишет
+     * их метаданными, и текст там не останется.
+     */
+    private suspend fun resendJournalWithoutText() {
+        for (meta in dao.syncMetaByType(SyncEntityType.JOURNAL.wire)) {
+            if (meta.dirty || meta.deleted) continue
+            val payload = currentPayload(meta) ?: continue
+            if (syncPayloadHash(payload) == meta.lastPushedHash) continue
+            dao.upsertSyncMeta(meta.copy(dirty = true))
+        }
     }
 
     override suspend fun acknowledge(acks: List<PushAck>) {
@@ -267,10 +282,17 @@ class RoomSyncLocalPort(
             }
             SyncEntityType.JOURNAL -> {
                 val next = SyncPayloads.journalFrom(payload, localId) ?: return null
-                if (dao.journalEntry(localId) == next) {
+                // Текст фразы и результата в синхронизации не участвует: сохраняем локальный.
+                val existing = dao.journalEntry(localId)
+                val merged = if (existing == null) {
+                    next
+                } else {
+                    next.copy(phrase = existing.phrase, parse = existing.parse, result = existing.result)
+                }
+                if (existing == merged) {
                     false
                 } else {
-                    dao.upsertJournal(next)
+                    dao.upsertJournal(merged)
                     true
                 }
             }

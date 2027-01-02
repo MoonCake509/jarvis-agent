@@ -24,6 +24,7 @@ import net.jarvis.agent.tools.local.android.SystemAlarmScheduler
 import net.jarvis.agent.tools.local.db.AlarmEntity
 import net.jarvis.agent.tools.local.db.EncryptedDatabaseOpener
 import net.jarvis.agent.tools.local.db.RoomLocalStore
+import net.jarvis.agent.widget.MicWidgetContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,7 +59,13 @@ class Block20DeviceTest {
             .use { reader -> reader.readText() }
     }
 
-    private fun waitFor(what: String, timeoutMillis: Long = 20_000L, condition: () -> Boolean) {
+    /**
+     * Ожидание состояния. Запас большой: на эмуляторе приёмник будильника
+     * открывает зашифрованную базу через AndroidKeyStore и SQLCipher, и под
+     * нагрузкой это занимает десятки секунд — состояние приходит позже, но
+     * приходит.
+     */
+    private fun waitFor(what: String, timeoutMillis: Long = 90_000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < deadline) {
             if (runCatching(condition).getOrDefault(false)) return
@@ -99,7 +106,7 @@ class Block20DeviceTest {
         waitFor("звонок должен быть остановлен") { !ringServiceIsRunning() }
     }
 
-    private fun insertAlarm(daysMask: Int, label: String): Long {
+    private fun insertAlarm(daysMask: Int, label: String, oneShot: Boolean = false): Long {
         val opened = EncryptedDatabaseOpener.open(context)
         return try {
             runBlocking {
@@ -113,6 +120,7 @@ class Block20DeviceTest {
                         dateEpochDay = null,
                         skipEpochDay = null,
                         createdAtMillis = System.currentTimeMillis(),
+                        oneShot = oneShot,
                     ),
                 )
             }
@@ -123,7 +131,9 @@ class Block20DeviceTest {
 
     @Test
     fun oneShotAlarmWithoutDaysIsDisabledAfterFiring() {
-        val alarmId = insertAlarm(daysMask = 0, label = "блок 20: на 7 утра")
+        // Блок 21 (M7): «на 7 утра» создаётся с явным признаком разового —
+        // без него будильник без даты и без дней считается старым ежедневным.
+        val alarmId = insertAlarm(daysMask = 0, label = "блок 20: на 7 утра", oneShot = true)
         Log.i(TAG, "oneShotId=" + alarmId)
         val opened = EncryptedDatabaseOpener.open(context)
         try {
@@ -134,6 +144,7 @@ class Block20DeviceTest {
             assertNotNull("будильник должен быть в базе", alarm)
             assertNull("«на 7 утра» создаётся без даты", alarm!!.dateEpochDay)
             assertEquals("и без дней недели", 0, alarm.daysMask)
+            assertTrue("разовый будильник помечен явно", alarm.oneShot)
             assertEquals(
                 "разовый будильник должен встать в планировщик",
                 ScheduleResult.Scheduled,
@@ -268,14 +279,34 @@ class Block20DeviceTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
 
-            // С офлайн-движком запись кончается сама за первые секунды; без
-            // модели — сразу честным отказом. Дольше — только если что-то сломалось.
-            val limit = if (ready) 25_000L else 60_000L
-            waitFor("захват должен завершиться сам", limit) {
-                !shell("dumpsys activity activities").contains("VoiceCaptureActivity")
+            // С офлайн-движком запись кончается сама — по тишине или по предельной
+            // длине, а активность дополнительно закрывается своим таймаутом. Без
+            // модели — сразу честным отказом. Запас нужен на запуск процесса и
+            // загрузку модели: на нагруженном эмуляторе активность создаётся
+            // десятки секунд, и таймаут захвата отсчитывается уже после этого.
+            val limit = if (ready) MicWidgetContract.CAPTURE_TIMEOUT_MILLIS + 120_000L else 120_000L
+            var lastDump = ""
+            var finished = false
+            val deadline = System.currentTimeMillis() + limit
+            while (System.currentTimeMillis() < deadline && !finished) {
+                lastDump = runCatching { shell("dumpsys activity activities") }.getOrDefault("")
+                finished = !lastDump.contains("VoiceCaptureActivity")
+                if (!finished) Thread.sleep(200L)
             }
+            if (!finished) {
+                // Что именно осталось в списке активностей — запись или только
+                // намерение задачи: без этого провал не разобрать.
+                Log.i(
+                    TAG,
+                    "captureStillRunning=true lines=" +
+                        lastDump.lines().filter { it.contains("VoiceCaptureActivity") }.joinToString(" | "),
+                )
+            }
+            assertTrue("захват должен завершиться сам", finished)
             Log.i(TAG, "captureFinished=true tinyAsrReady=" + ready)
         } finally {
+            // Запись не должна уйти в следующие тесты, если ожидание не дошло.
+            runCatching { (context.applicationContext as JarvisApp).container.controller.stopVoice() }
             settings.save(settings.load().copy(sttEngine = AppSettings.STT_SYSTEM))
         }
     }

@@ -2,7 +2,9 @@ package net.jarvis.agent.tools.local.db
 
 import androidx.room.Database
 import net.jarvis.agent.core.Json
+import net.jarvis.agent.core.JsonValue
 import net.jarvis.agent.sync.SyncEntityType
+import net.jarvis.agent.tools.local.AlarmLegacyMigration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,14 +67,19 @@ class SyncSchemaTest {
         val previous = JarvisDatabase.MIGRATION_1_2
         assertEquals(1, previous.startVersion)
         assertEquals(2, previous.endVersion)
+        // Блок 21 (M7): миграция 3 → 4 зарегистрирована.
+        val alarmFlag = JarvisDatabase.MIGRATION_3_4
+        assertEquals(3, alarmFlag.startVersion)
+        assertEquals(4, alarmFlag.endVersion)
+        assertEquals(4, JarvisDatabase.VERSION)
     }
 
     @Test
-    fun databaseAnnotationListsSyncMetaAtVersion3() {
+    fun databaseAnnotationListsSyncMetaAtVersion4() {
         // Аннотация @Database может не попасть в runtime; когда доступна — сверяем версию и таблицу.
         val annotation = JarvisDatabase::class.java.getAnnotation(Database::class.java)
         if (annotation != null) {
-            assertEquals(3, annotation.version)
+            assertEquals(4, annotation.version)
             assertTrue(annotation.entities.contains(SyncMetaEntity::class))
         }
     }
@@ -107,7 +114,7 @@ class SyncSchemaTest {
 
         val alarm = AlarmEntity(
             id = 2L, hour = 8, minute = 25, enabled = false, daysMask = 65, label = "работа",
-            dateEpochDay = 20_000L, skipEpochDay = 20_001L, createdAtMillis = 5L,
+            dateEpochDay = 20_000L, skipEpochDay = 20_001L, createdAtMillis = 5L, oneShot = false,
         )
         assertEquals(alarm, SyncPayloads.alarmFrom(SyncPayloads.alarm(alarm), 2L))
         assertEquals(LocalDate.ofEpochDay(20_000L).toString(), SyncPayloads.alarm(alarm).getString("date"))
@@ -130,11 +137,27 @@ class SyncSchemaTest {
         assertEquals(header, SyncPayloads.listHeaderFrom(SyncPayloads.listHeader(header), 7L))
         assertEquals("list", SyncPayloads.listHeader(header).getString("kind"))
 
+        // Блок 21 (H1): журнал синхронизируется только метаданными.
         val journal = JournalEntity(
-            id = 8L, timestampMillis = 100L, utteranceId = "u", phrase = "ф", parse = "{}",
-            confidence = 0.8, level = 2, decision = "allowed", result = "ok",
+            id = 8L, timestampMillis = 100L, utteranceId = "u", phrase = "фраза владельца",
+            parse = "note.create {text=купить хлеб}", confidence = 0.8, level = 2,
+            decision = "выполнено", result = "Записал заметку: купить хлеб.",
         )
-        assertEquals(journal, SyncPayloads.journalFrom(SyncPayloads.journal(journal), 8L))
+        val journalPayload = SyncPayloads.journal(journal)
+        assertEquals("note.create", journalPayload.getString("toolId"))
+        assertEquals(true, journalPayload.getBool("ok"))
+        assertNull(journalPayload.get("phrase"))
+        assertNull(journalPayload.get("parse"))
+        assertNull(journalPayload.get("result"))
+        val restored = SyncPayloads.journalFrom(journalPayload, 8L)!!
+        assertEquals(8L, restored.id)
+        assertEquals(100L, restored.timestampMillis)
+        assertEquals("u", restored.utteranceId)
+        assertEquals("note.create", restored.parse)
+        assertEquals(2, restored.level)
+        assertEquals("выполнено", restored.decision)
+        assertEquals("", restored.phrase)
+        assertEquals("", restored.result)
     }
 
     @Test
@@ -148,5 +171,43 @@ class SyncSchemaTest {
         assertNull(SyncPayloads.listItemFrom(Json.obj("listName" to Json.str("дом")), 1L))
         assertNull(SyncPayloads.listHeaderFrom(empty, 1L))
         assertNull(SyncPayloads.journalFrom(Json.obj("timestampMillis" to Json.num(1L)), 1L))
+    }
+
+    /** Блок 21 (M7): SQL миграции 3 → 4 совпадает с полем AlarmEntity. */
+    @Test
+    fun migration3To4SqlMatchesAlarmEntity() {
+        assertTrue(JarvisSchema.ADD_ALARM_ONE_SHOT.contains("`oneShot` INTEGER NOT NULL DEFAULT 0"))
+        assertTrue(JarvisSchema.LEGACY_ALARMS_DAILY.contains("`createdAtMillis` < " + AlarmLegacyMigration.CUTOFF_MILLIS))
+        assertTrue(JarvisSchema.NEW_ALARMS_ONE_SHOT.contains("`createdAtMillis` >= " + AlarmLegacyMigration.CUTOFF_MILLIS))
+        assertTrue(JarvisSchema.MARK_CHANGED_ALARMS_DIRTY.contains("`type` = 'alarm'"))
+        val field = AlarmEntity::class.java.declaredFields.first { it.name == "oneShot" }
+        assertEquals(Boolean::class.javaPrimitiveType, field.type)
+    }
+
+    /** Блок 21 (M7): нагрузка несёт признак разового; нагрузка прежней версии — ежедневная. */
+    @Test
+    fun alarmPayloadOneShotRules() {
+        val oneShot = AlarmEntity(
+            id = 3L, hour = 7, minute = 0, enabled = true, daysMask = 0, label = "разовый",
+            dateEpochDay = null, skipEpochDay = null,
+            createdAtMillis = AlarmLegacyMigration.CUTOFF_MILLIS, oneShot = true,
+        )
+        val payload = SyncPayloads.alarm(oneShot)
+        assertEquals(true, payload.getBool("oneShot"))
+        assertEquals(oneShot, SyncPayloads.alarmFrom(payload, 3L))
+
+        val old = Json.obj(
+            "hour" to Json.num(7),
+            "minute" to Json.num(0),
+            "enabled" to Json.bool(true),
+            "daysMask" to Json.num(0),
+            "label" to Json.str("старый"),
+            "dateEpochDay" to JsonValue.Null,
+            "skipEpochDay" to JsonValue.Null,
+            "createdAtMillis" to Json.num(0L),
+        )
+        val restored = SyncPayloads.alarmFrom(old, 4L)!!
+        assertEquals(AlarmLegacyMigration.EVERY_DAY_MASK, restored.daysMask)
+        assertFalse(restored.oneShot)
     }
 }

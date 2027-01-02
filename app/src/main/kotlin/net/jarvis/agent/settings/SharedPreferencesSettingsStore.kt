@@ -2,8 +2,12 @@ package net.jarvis.agent.settings
 
 import android.content.Context
 
-/** Настройки в SharedPreferences: переживают перезапуск приложения. Токены здесь не хранятся. */
-class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
+/**
+ * Настройки в SharedPreferences: переживают перезапуск приложения. Токены здесь
+ * не хранятся; api_hash Telegram тоже лежит в Keystore (блок 21, M4), а из
+ * настроек прежней версии только переносится оттуда при первом чтении.
+ */
+class SharedPreferencesSettingsStore(context: Context) : SettingsStore, LegacyApiHashSource {
 
     private val prefs = context.applicationContext
         .getSharedPreferences(NAME, Context.MODE_PRIVATE)
@@ -17,7 +21,6 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
         llmProvider = prefs.getString(KEY_LLM_PROVIDER, null),
         llmTimeoutMillis = prefs.getLong(KEY_LLM_TIMEOUT, AppSettings.DEFAULT_LLM_TIMEOUT_MILLIS),
         telegramApiId = prefs.getString(KEY_TG_API_ID, null),
-        telegramApiHash = prefs.getString(KEY_TG_API_HASH, null),
         serverBaseUrl = prefs.getString(KEY_SERVER_BASE_URL, null),
         statementUri = prefs.getString(KEY_STATEMENT_URI, null),
         syncEnabled = prefs.getBoolean(KEY_SYNC_ENABLED, false),
@@ -40,7 +43,8 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
             .putString(KEY_LLM_PROVIDER, settings.llmProvider)
             .putLong(KEY_LLM_TIMEOUT, settings.llmTimeoutMillis)
             .putString(KEY_TG_API_ID, settings.telegramApiId)
-            .putString(KEY_TG_API_HASH, settings.telegramApiHash)
+            // Блок 21 (M4): api_hash в настройках не хранится — ключ убираем.
+            .remove(KEY_TG_API_HASH)
             .putString(KEY_SERVER_BASE_URL, settings.serverBaseUrl)
             .putString(KEY_STATEMENT_URI, settings.statementUri)
             .putBoolean(KEY_SYNC_ENABLED, settings.syncEnabled)
@@ -55,6 +59,14 @@ class SharedPreferencesSettingsStore(context: Context) : SettingsStore {
             .putInt(KEY_QUIET_TO, settings.quietToHour.coerceIn(0, 23))
             .putString(KEY_STT_ENGINE, settings.sttEngine)
             .apply()
+    }
+
+    /** Блок 21 (M4): значение api_hash из настроек прежней версии — только для переноса. */
+    override fun legacyApiHash(): String? = prefs.getString(KEY_TG_API_HASH, null)
+
+    /** После переноса в Keystore значение из настроек убираем. */
+    override fun forgetLegacyApiHash() {
+        prefs.edit().remove(KEY_TG_API_HASH).apply()
     }
 
     /** Провайдеры одной строкой: «имя|адрес|модель», по одному на строку. */

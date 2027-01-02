@@ -230,4 +230,105 @@ class GateTest {
             assertTrue((decision as GateDecision.AskAgain).message.contains("Какую заметку"))
         }
     }
+
+    @Test
+    fun inverseOfLevelThreeAsksExplicitYes() {
+        runBlocking {
+            val tool = FakeTool(
+                ToolSpec("note.delete", ArgsSchema.EMPTY, { _, _ -> 3 }),
+                describeText = "удалить заметку",
+            )
+            val decision = gateOf(tool).decideInverse(
+                intent("note.delete"),
+                DeviceState(),
+                originalLevel = 1,
+                originalPhrase = "запиши заметку",
+            )
+            assertTrue(decision is GateDecision.Confirm)
+            val request = (decision as GateDecision.Confirm).request
+            assertEquals(3, request.level)
+            assertEquals(ConfirmMode.YES, request.mode)
+            assertEquals(
+                "Отменить «запиши заметку»: удалить заметку. Скажи «да», если всё верно.",
+                request.prompt,
+            )
+        }
+    }
+
+    @Test
+    fun inverseKeepsLevelOfOriginalAction() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("alarm.enable", ArgsSchema.EMPTY, { _, _ -> 1 }))
+            val decision = gateOf(tool).decideInverse(
+                intent("alarm.enable"),
+                DeviceState(),
+                originalLevel = 2,
+                originalPhrase = "отключи будильники",
+            )
+            assertTrue(decision is GateDecision.Confirm)
+            val request = (decision as GateDecision.Confirm).request
+            assertEquals(2, request.level)
+            assertEquals(ConfirmMode.YES, request.mode)
+        }
+    }
+
+    @Test
+    fun inverseOfLevelOneActsWithoutConfirmation() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("flashlight.set", ArgsSchema.EMPTY, { _, _ -> 1 }))
+            val decision = gateOf(tool).decideInverse(
+                intent("flashlight.set"),
+                DeviceState(),
+                originalLevel = 1,
+                originalPhrase = "включи фонарик",
+            )
+            assertTrue(decision is GateDecision.Act)
+            assertEquals(1, (decision as GateDecision.Act).level)
+        }
+    }
+
+    @Test
+    fun inverseOnLockedScreenIsRefused() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("note.delete", ArgsSchema.EMPTY, { _, _ -> 3 }))
+            val decision = gateOf(tool).decideInverse(
+                intent("note.delete"),
+                DeviceState(locked = true),
+                originalLevel = 3,
+                originalPhrase = "запиши заметку",
+            )
+            assertTrue(decision is GateDecision.Refuse)
+            assertEquals(RefuseReason.LOCKED_SCREEN, (decision as GateDecision.Refuse).reason)
+        }
+    }
+
+    @Test
+    fun inverseWithInvalidArgumentsIsRejected() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("note.delete", ArgsSchema.of(ArgField("id", ArgType.NUMBER)), { _, _ -> 3 }))
+            val decision = gateOf(tool).decideInverse(
+                intent("note.delete", textArgs("selector", "про ремонт")),
+                DeviceState(),
+                originalLevel = 3,
+                originalPhrase = "запиши заметку",
+            )
+            assertTrue(decision is GateDecision.AskAgain)
+            assertEquals(AskReason.MISSING_ARGUMENT, (decision as GateDecision.AskAgain).reason)
+        }
+    }
+
+    @Test
+    fun inverseWithLowConfidenceAsksAgain() {
+        runBlocking {
+            val tool = FakeTool(ToolSpec("note.delete", ArgsSchema.EMPTY, { _, _ -> 3 }))
+            val decision = gateOf(tool).decideInverse(
+                intent("note.delete", confidence = 0.4),
+                DeviceState(),
+                originalLevel = 3,
+                originalPhrase = "запиши заметку",
+            )
+            assertTrue(decision is GateDecision.AskAgain)
+            assertEquals(AskReason.LOW_CONFIDENCE, (decision as GateDecision.AskAgain).reason)
+        }
+    }
 }

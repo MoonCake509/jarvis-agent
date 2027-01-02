@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.speech.SpeechRecognizer
@@ -19,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import net.jarvis.agent.JarvisApp
 import net.jarvis.agent.R
+import net.jarvis.agent.assistant.AssistantRole
 import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.voice.ListeningSession
 
@@ -44,6 +46,11 @@ class VoiceCaptureActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Блок 21 (H2): инициатор проверяется до микрофона, звука и тоста.
+        if (!allowedByInitiator(intent)) {
+            refuse()
+            return
+        }
         setContentView(FrameLayout(this))
         startCapture()
     }
@@ -51,12 +58,53 @@ class VoiceCaptureActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!allowedByInitiator(intent)) {
+            refuse()
+            return
+        }
         if (!completed) {
             stateJob?.cancel()
             timeoutJob?.cancel()
             container.controller.stopVoice()
             startCapture()
         }
+    }
+
+    /** Кто открыл захват: свой пакет, система, нераскрытая личность или чужой пакет. */
+    private fun resolveCaller(): String? {
+        callingPackage?.let { return it }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            return VoiceCaptureGate.UNDISCLOSED_CALLER
+        }
+        val uid = runCatching { getLaunchedFromUid() }.getOrDefault(Process.INVALID_UID)
+        return when {
+            uid == Process.INVALID_UID -> VoiceCaptureGate.UNDISCLOSED_CALLER
+            uid == Process.myUid() -> packageName
+            uid == Process.SYSTEM_UID || uid == Process.ROOT_UID -> VoiceCaptureGate.SYSTEM_CALLER
+            else -> packageManager.getPackagesForUid(uid)?.firstOrNull() ?: VoiceCaptureGate.UNKNOWN_CALLER
+        }
+    }
+
+    private fun allowedByInitiator(intent: Intent): Boolean =
+        VoiceCaptureGate.allow(
+            action = intent.action,
+            callingPackage = resolveCaller(),
+            ownPackage = packageName,
+            roleHeld = AssistantRole.held(this),
+        )
+
+    /** Чужой вызов: закрыться сразу — без микрофона, звука и тоста. */
+    private fun refuse() {
+        stateJob?.cancel()
+        timeoutJob?.cancel()
+        if (started && !completed) {
+            container.controller.stopVoice()
+            MicWidgetController.showIdle(this)
+        }
+        started = false
+        completed = true
+        JarvisLog.w("widget", "запуск отклонён: инициатор не наш и не системный ассистент")
+        finish()
     }
 
     private fun startCapture() {
@@ -100,7 +148,9 @@ class VoiceCaptureActivity : Activity() {
             }
         }
         JarvisLog.i("widget", "голосовой захват: старт")
-        controller.startListening()
+        // Блок 21 (M7): у виджета, плитки и ассистента кнопки «отпустил» нет —
+        // запись заканчивается сама по тишине.
+        controller.startListening(hold = false)
     }
 
     private fun complete(message: String) {

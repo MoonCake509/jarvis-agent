@@ -3,6 +3,7 @@ package net.jarvis.agent.core
 import kotlinx.coroutines.runBlocking
 import net.jarvis.agent.core.tools.AgentCancelTool
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -197,8 +198,181 @@ class AgentTest {
         }
     }
 
+    private fun noteTools(): Pair<FakeTool, FakeTool> {
+        val create = FakeTool(
+            ToolSpec("note.create", ArgsSchema.of(ArgField("text", ArgType.TEXT)), { _, _ -> 1 }, inverse = "note.delete"),
+            result = ToolResult(
+                ok = true,
+                message = "Записал заметку.",
+                inverse = InverseAction("note.delete", Args.of("id" to ArgValue.Number(7L))),
+            ),
+        )
+        val delete = FakeTool(
+            ToolSpec("note.delete", ArgsSchema.of(ArgField("id", ArgType.NUMBER)), { _, _ -> 3 }),
+            result = ToolResult(true, "Заметка удалена."),
+        )
+        return create to delete
+    }
+
+    private fun undoPhrase(id: String = "u2", confidence: Double = 1.0): Utterance.Meta =
+        Utterance.Meta(id, "отмени последнее действие", MetaKind.UNDO_LAST, confidence)
+
     @Test
-    fun undoUsesInverseTool() {
+    fun undoOfLevelThreeInverseWaitsForYes() {
+        runBlocking {
+            val (create, delete) = noteTools()
+            val agent = agentWith(create, delete)
+
+            val done = agent.handle(
+                Utterance.Command(
+                    intent("note.create", textArgs("text", "купить хлеб"), phrase = "создай заметку купить хлеб"),
+                ),
+            )
+            assertTrue(done is AgentReply.Done)
+            assertTrue((done as AgentReply.Done).undoAvailable)
+
+            val ask = agent.handle(undoPhrase())
+            assertTrue(ask is AgentReply.AskConfirmation)
+            assertEquals(3, (ask as AgentReply.AskConfirmation).level)
+            assertEquals(ConfirmMode.YES, ask.mode)
+            // В вопросе отмены — фраза исходного действия, а не «отмени последнее».
+            assertTrue(ask.prompt.contains("Отменить «создай заметку купить хлеб»"))
+            assertFalse(ask.prompt.contains("отмени последнее действие"))
+            assertEquals(0, delete.executions.size)
+
+            val undone = agent.handle(Utterance.Answer("u2", "да", ConfirmationAnswer.YES))
+
+            assertTrue(undone is AgentReply.Done)
+            assertTrue((undone as AgentReply.Done).message.startsWith("Отменил: "))
+            assertEquals(1, delete.executions.size)
+            assertEquals(7L, delete.executions[0].first.number("id"))
+        }
+    }
+
+    @Test
+    fun undoCancelledByNoKeepsEntry() {
+        runBlocking {
+            val (create, delete) = noteTools()
+            val agent = agentWith(create, delete)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
+
+            agent.handle(undoPhrase())
+            val reply = agent.handle(Utterance.Answer("u2", "нет", ConfirmationAnswer.NO))
+
+            assertTrue(reply is AgentReply.Cancelled)
+            assertEquals(0, delete.executions.size)
+            assertNull(agent.pendingConfirmation())
+
+            val again = agent.handle(undoPhrase("u3"))
+            assertTrue(again is AgentReply.AskConfirmation)
+            assertEquals(0, delete.executions.size)
+        }
+    }
+
+    @Test
+    fun undoOnLockedScreenRefusesAndKeepsEntry() {
+        runBlocking {
+            val (create, delete) = noteTools()
+            val agent = agentWith(create, delete)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
+
+            val reply = agent.handle(undoPhrase(), DeviceState(locked = true))
+
+            assertTrue(reply is AgentReply.Refused)
+            assertEquals(RefuseReason.LOCKED_SCREEN, (reply as AgentReply.Refused).reason)
+            assertEquals(0, delete.executions.size)
+
+            val unlocked = agent.handle(undoPhrase("u3"))
+            assertTrue(unlocked is AgentReply.AskConfirmation)
+        }
+    }
+
+    @Test
+    fun undoIsNotExecutedOnSilence() {
+        runBlocking {
+            val clock = FixedClock(0L)
+            val (create, delete) = noteTools()
+            val agent = agentWith(create, delete, clock = clock)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
+            agent.handle(undoPhrase())
+
+            clock.advance(10_000L)
+            val reply = agent.handle(Utterance.Silence("u2"))
+
+            assertTrue(reply is AgentReply.Cancelled)
+            assertEquals(0, delete.executions.size)
+        }
+    }
+
+    @Test
+    fun undoOfLevelOneInverseRunsWithoutConfirmation() {
+        runBlocking {
+            val toggle = FakeTool(
+                ToolSpec("flashlight.set", ArgsSchema.of(ArgField("on", ArgType.FLAG)), { _, _ -> 1 }, inverse = "flashlight.set"),
+                result = ToolResult(
+                    ok = true,
+                    message = "Фонарик включён.",
+                    inverse = InverseAction("flashlight.set", Args.of("on" to ArgValue.Flag(false))),
+                ),
+            )
+            val agent = agentWith(toggle)
+            val done = agent.handle(Utterance.Command(intent("flashlight.set", Args.of("on" to ArgValue.Flag(true)))))
+            assertTrue(done is AgentReply.Done)
+
+            val undone = agent.handle(undoPhrase())
+
+            assertTrue(undone is AgentReply.Done)
+            assertEquals(2, toggle.executions.size)
+            assertFalse(toggle.executions[1].first.flag("on") == true)
+        }
+    }
+
+    @Test
+    fun undoKeepsLevelOfOriginalAction() {
+        runBlocking {
+            val disable = FakeTool(
+                ToolSpec("alarm.disable", ArgsSchema.EMPTY, { _, _ -> 2 }, inverse = "alarm.enable"),
+                result = ToolResult(
+                    ok = true,
+                    message = "Будильник отключён.",
+                    inverse = InverseAction("alarm.enable", Args.EMPTY),
+                ),
+            )
+            val enable = FakeTool(ToolSpec("alarm.enable", ArgsSchema.EMPTY, { _, _ -> 1 }))
+            val agent = agentWith(disable, enable)
+            agent.handle(Utterance.Command(intent("alarm.disable")))
+            val done = agent.handle(Utterance.Answer("u1", "да", ConfirmationAnswer.YES))
+            assertTrue(done is AgentReply.Done)
+
+            val undoAsk = agent.handle(undoPhrase("u2"))
+
+            assertTrue(undoAsk is AgentReply.AskConfirmation)
+            assertEquals(2, (undoAsk as AgentReply.AskConfirmation).level)
+            assertEquals(ConfirmMode.YES, undoAsk.mode)
+            assertEquals(0, enable.executions.size)
+        }
+    }
+
+    @Test
+    fun undoWithLowConfidenceAsksAgainAndKeepsEntry() {
+        runBlocking {
+            val (create, delete) = noteTools()
+            val agent = agentWith(create, delete)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
+
+            val reply = agent.handle(undoPhrase("u2", confidence = 0.4))
+
+            assertTrue(reply is AgentReply.AskAgain)
+            assertEquals(AskReason.LOW_CONFIDENCE, (reply as AgentReply.AskAgain).reason)
+            assertEquals(0, delete.executions.size)
+
+            val retry = agent.handle(undoPhrase("u3"))
+            assertTrue(retry is AgentReply.AskConfirmation)
+        }
+    }
+
+    @Test
+    fun undoWithUnregisteredInverseToolFails() {
         runBlocking {
             val create = FakeTool(
                 ToolSpec("note.create", ArgsSchema.of(ArgField("text", ArgType.TEXT)), { _, _ -> 1 }, inverse = "note.delete"),
@@ -208,21 +382,31 @@ class AgentTest {
                     inverse = InverseAction("note.delete", Args.of("id" to ArgValue.Number(7L))),
                 ),
             )
-            val delete = FakeTool(
-                ToolSpec("note.delete", ArgsSchema.of(ArgField("id", ArgType.NUMBER)), { _, _ -> 3 }),
-                result = ToolResult(true, "Заметка удалена."),
-            )
+            val agent = agentWith(create)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
+
+            val reply = agent.handle(undoPhrase())
+
+            assertTrue(reply is AgentReply.Failed)
+            assertTrue((reply as AgentReply.Failed).message.contains("не зарегистрирован"))
+            assertTrue(agent.handle(undoPhrase("u3")) is AgentReply.Nothing)
+        }
+    }
+
+    @Test
+    fun sameUndoPhraseDoesNotUndoTwice() {
+        runBlocking {
+            val (create, delete) = noteTools()
             val agent = agentWith(create, delete)
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"), utteranceId = "u1")))
+            agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить молоко"), utteranceId = "u2")))
+            agent.handle(undoPhrase("u3"))
+            agent.handle(Utterance.Answer("u3", "да", ConfirmationAnswer.YES))
 
-            val done = agent.handle(Utterance.Command(intent("note.create", textArgs("text", "купить хлеб"))))
-            assertTrue(done is AgentReply.Done)
-            assertTrue((done as AgentReply.Done).undoAvailable)
+            val again = agent.handle(undoPhrase("u3"))
 
-            val undone = agent.handle(Utterance.Meta("u2", "отмени последнее действие", MetaKind.UNDO_LAST))
-
-            assertTrue(undone is AgentReply.Done)
+            assertTrue(again is AgentReply.Repeated)
             assertEquals(1, delete.executions.size)
-            assertEquals(7L, delete.executions[0].first.number("id"))
         }
     }
 

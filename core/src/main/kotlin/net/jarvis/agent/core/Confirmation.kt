@@ -13,6 +13,8 @@ class PendingConfirmation(
     val startedAtMillis: Long,
     val remaining: List<Intent> = emptyList(),
     val record: Boolean = true,
+    /** Запись стека отмены: подтверждают обратное действие, а не команду. */
+    val undo: UndoEntry? = null,
 ) {
     val deadlineMillis: Long get() = startedAtMillis + request.windowMillis
 

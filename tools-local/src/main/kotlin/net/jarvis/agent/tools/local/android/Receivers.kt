@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.runBlocking
+import net.jarvis.agent.core.JarvisLog
 import net.jarvis.agent.tools.local.AlarmBootRestore
 import net.jarvis.agent.tools.local.AlarmFiring
 import net.jarvis.agent.tools.local.AlarmRules
@@ -62,6 +63,7 @@ class JarvisAlarmReceiver : BroadcastReceiver() {
                 if (opened == null) {
                     // Ключ недоступен (до разблокировки) или базы ещё нет: базу не
                     // открываем и не создаём, повторяемость решаем по копии расписания.
+                    JarvisLog.w("alarm", "после срабатывания база не открыта: расписание по копии")
                     SystemAlarmScheduler.rescheduleAfterFireFromCache(context, recordId)
                 } else {
                     try {
@@ -74,7 +76,9 @@ class JarvisAlarmReceiver : BroadcastReceiver() {
                 }
             } catch (e: Exception) {
                 // База не открылась: переставляем или снимаем срабатывание по копии
-                // расписания в защищённом хранилище устройства.
+                // расписания в защищённом хранилище устройства. Причина — только
+                // класс исключения: текст будильника в лог не попадает (H1).
+                JarvisLog.w("alarm", "после срабатывания база недоступна: " + e.javaClass.simpleName)
                 SystemAlarmScheduler.rescheduleAfterFireFromCache(context, recordId)
             } finally {
                 pending.finish()
@@ -138,6 +142,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     applied = true
                 }
             } catch (e: Exception) {
+                JarvisLog.w("alarm", "действие уведомления не выполнено: " + e.javaClass.simpleName)
                 applied = false
             } finally {
                 if (hasNotification && applied) manager?.cancel(notificationId)
