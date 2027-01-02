@@ -232,7 +232,11 @@ class TinyAsrRecognizerTest {
 
         assertTrue(await { session.finished })
         assertEquals(2, session.pushes.get())
-        assertTrue(rig.events.any { event -> event is SttEvent.Final && event.text == "Таймер на пять минут" })
+        // Событие приходит из потока асинхронно: ждём его, как в соседних тестах.
+        assertTrue(
+            "фраза не дошла до события",
+            await { rig.events.any { event -> event is SttEvent.Final && event.text == "Таймер на пять минут" } },
+        )
         rig.close()
     }
 
@@ -248,7 +252,7 @@ class TinyAsrRecognizerTest {
 
         assertTrue(await { session.finished })
         assertEquals(4, session.pushes.get())
-        assertTrue(rig.events.any { event -> event is SttEvent.NoMatch })
+        assertTrue("нет события об отсутствии фразы", await { rig.events.any { event -> event is SttEvent.NoMatch } })
         rig.close()
     }
 
@@ -270,7 +274,10 @@ class TinyAsrRecognizerTest {
 
         assertTrue(await { session.finished })
         assertEquals(1, session.pushes.get())
-        assertTrue(rig.events.any { event -> event is SttEvent.Final && event.text == "Позвони маме" })
+        assertTrue(
+            "фраза не дошла до события",
+            await { rig.events.any { event -> event is SttEvent.Final && event.text == "Позвони маме" } },
+        )
         rig.close()
     }
 
@@ -320,7 +327,10 @@ class TinyAsrRecognizerTest {
         rig.recognizer.stop()
 
         assertTrue(await { session.finished })
-        assertTrue(rig.events.any { event -> event is SttEvent.Final && event.text == "Включи фонарик" })
+        assertTrue(
+            "фраза не дошла до события",
+            await { rig.events.any { event -> event is SttEvent.Final && event.text == "Включи фонарик" } },
+        )
         rig.close()
     }
 
