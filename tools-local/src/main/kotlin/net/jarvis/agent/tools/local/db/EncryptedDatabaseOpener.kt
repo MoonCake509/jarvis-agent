@@ -29,6 +29,10 @@ class OpenedDatabase(
  * Блок 19: открывать зашифрованный файл можно только с его ключом. Перед тем
  * как отдать ключ Room, ключ проверяется пробой SQLCipher с обработчиком
  * повреждения, который не удаляет файл.
+ *
+ * Блок 22 (ADR-130): перенос незашифрованной базы 1.0.x сначала доводит её
+ * миграциями Room до актуальной схемы и только затем шифрует. Версия из
+ * старого файла переносится как есть, а не подменяется версией 4.
  */
 object EncryptedDatabaseOpener {
 
@@ -104,6 +108,14 @@ object EncryptedDatabaseOpener {
 
     private fun openAfterMigration(context: Context, file: File): OpenedDatabase {
         val dir = file.parentFile ?: return plaintext(context, "нет папки базы данных")
+        // Блок 22 (ADR-130): сначала доводим незашифрованную базу 1.0.x до
+        // актуальной схемы (Room выполняет миграции 1→2→3→4), и только потом
+        // шифруем. Иначе перенос помечал файл версией 4 без колонки oneShot, и
+        // первый запуск откатывался на незашифрованную базу с предупреждением.
+        val upgradeFailure = upgradePlaintextSchema(context)
+        if (upgradeFailure != null) {
+            return plaintext(context, upgradeFailure)
+        }
         // Файл не зашифрован: старый ключ не подходит, новый создать можно.
         val key = KeystoreDbKey.load(context) ?: KeystoreDbKey.create(context)
         val failure = migrate(file, dir, key)
@@ -121,6 +133,23 @@ object EncryptedDatabaseOpener {
         file.delete()
         File(dir, JarvisDatabase.DB_NAME + ".bak").renameTo(file)
         return plaintext(context, "зашифрованная база не открылась, оставлена прежняя")
+    }
+
+    /**
+     * Доводит незашифрованную базу до [JarvisDatabase.VERSION] штатными
+     * миграциями Room до шифрования. null — схема актуальна; иначе причина,
+     * по которой базу нельзя переносить (она остаётся незашифрованной).
+     */
+    private fun upgradePlaintextSchema(context: Context): String? {
+        val database = JarvisDatabase.build(context, null)
+        return try {
+            database.openHelper.writableDatabase
+            database.close()
+            null
+        } catch (e: Exception) {
+            runCatching { database.close() }
+            e.message ?: e.javaClass.simpleName
+        }
     }
 
     /** Если перенос сорвался после подмены файла — вернуть прежнюю незашифрованную базу. */
@@ -153,6 +182,10 @@ object EncryptedDatabaseOpener {
                 null,
                 android.database.sqlite.SQLiteDatabase.OPEN_READWRITE,
             )
+            var legacyVersion = 0
+            legacy.rawQuery("PRAGMA user_version", null).use { cursor ->
+                if (cursor.moveToFirst()) legacyVersion = cursor.getInt(0)
+            }
             legacy.rawQuery("PRAGMA wal_checkpoint(FULL)", null).close()
             legacy.close()
             file.copyTo(plain, overwrite = true)
@@ -167,7 +200,9 @@ object EncryptedDatabaseOpener {
             database.execSQL("ATTACH DATABASE '" + plain.absolutePath + "' AS plaintext KEY ''")
             database.rawQuery("SELECT sqlcipher_export('main', 'plaintext')", null).use { it.moveToFirst() }
             database.execSQL("DETACH DATABASE plaintext")
-            database.execSQL("PRAGMA user_version = " + JarvisDatabase.VERSION)
+            // Версия — как у исходной базы: схема уже доведена Room до 4, а
+            // выставлять 4 поверх неполной схемы нельзя (блок 22, ADR-130).
+            database.execSQL("PRAGMA user_version = " + legacyVersion)
             database.close()
             val header = fresh.inputStream().use { stream -> ByteArray(16).also { stream.read(it) } }
             if (DbFilePlan.isPlaintextHeader(header)) return "перенос не дал зашифрованный файл"

@@ -81,7 +81,16 @@ class VoiceCaptureActivity : Activity() {
             uid == Process.INVALID_UID -> VoiceCaptureGate.UNDISCLOSED_CALLER
             uid == Process.myUid() -> packageName
             uid == Process.SYSTEM_UID || uid == Process.ROOT_UID -> VoiceCaptureGate.SYSTEM_CALLER
-            else -> packageManager.getPackagesForUid(uid)?.firstOrNull() ?: VoiceCaptureGate.UNKNOWN_CALLER
+            else -> {
+                // У SystemUI общий uid с другими системными пакетами: пакет
+                // SystemUI мог оказаться в списке не первым (блок 22, ADR-129).
+                val packages = packageManager.getPackagesForUid(uid)
+                when {
+                    packages == null -> VoiceCaptureGate.UNKNOWN_CALLER
+                    VoiceCaptureGate.SYSTEMUI_PACKAGE in packages -> VoiceCaptureGate.SYSTEMUI_PACKAGE
+                    else -> packages.firstOrNull() ?: VoiceCaptureGate.UNKNOWN_CALLER
+                }
+            }
         }
     }
 

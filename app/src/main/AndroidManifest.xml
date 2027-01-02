@@ -81,16 +81,6 @@
         </intent>
     </queries>
 
-    <!-- Блок 21 (H2): чужое приложение не должно открывать микрофон Джарвиса.
-         Разрешение уровня signature: его получают только приложения с нашей подписью,
-         а систему (uid 1000) и root фреймворк пропускает всегда. Проверка инициатора
-         в коде (VoiceCaptureGate) остаётся вторым слоем. -->
-    <permission
-        android:name="net.jarvis.agent.permission.START_VOICE_CAPTURE"
-        android:description="@string/permission_start_voice_capture_description"
-        android:label="@string/permission_start_voice_capture_label"
-        android:protectionLevel="signature" />
-
     <application
         android:name=".JarvisApp"
         android:allowBackup="false"
@@ -120,11 +110,12 @@
             android:label="@string/widget_label"
             android:launchMode="singleTop"
             android:noHistory="true"
-            android:permission="net.jarvis.agent.permission.START_VOICE_CAPTURE"
             android:taskAffinity="net.jarvis.agent.voicecapture"
             android:theme="@style/Theme.Jarvis.Capture">
             <!-- Роль ассистента (блок 18): системный вызов ассистента и долгое нажатие
-                 кнопки питания открывают тот же голосовой захват, что и виджет. -->
+                 кнопки питания открывают тот же голосовой захват, что и виджет.
+                 Блок 22 (ADR-129): разрешение signature с activity снято — его нет
+                 у SystemUI; допуск решает VoiceCaptureGate до старта микрофона. -->
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -9,6 +9,4 @@
     <string name="widget_mic_content_description_error">Джарвис: микрофон недоступен</string>
     <string name="widget_mic_unavailable">Микрофон недоступен. Открой «Джарвис» и разреши микрофон.</string>
     <string name="widget_stt_unavailable">Нет распознавания речи. Открой «Джарвис» и проверь настройки.</string>
-    <string name="permission_start_voice_capture_label">Запуск голосового ввода «Джарвиса»</string>
-    <string name="permission_start_voice_capture_description">Разрешает открыть голосовой ввод «Джарвиса». Доступно только приложениям с той же подписью и системе.</string>
 </resources>

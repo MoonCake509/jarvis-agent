@@ -16,11 +16,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Блок 21 (H2) на устройстве: вызов без нашего действия и без системного ASSIST
- * закрывает активность сразу — микрофон не включается, виджет не показывает
- * «слушаю». Чужой uid с устройства не проверить: это делает adb-проверка
- * (signature-permission в манифесте не даёт чужому пакету даже открыть активность),
- * поэтому здесь тот же путь отказа из своего пакета.
+ * Блок 21 (H2), блок 22 (ADR-129) на устройстве: чужой вызов (adb shell,
+ * com.android.shell) без действия ASSIST закрывает активность сразу — микрофон
+ * не включается, виджет не показывает «слушаю». Свой пакет по-прежнему проходит
+ * гейт по действию виджета (второй тест).
  */
 @RunWith(AndroidJUnit4::class)
 class Block21CaptureGateTest {
@@ -38,10 +37,10 @@ class Block21CaptureGateTest {
     @Test
     fun launchWithoutOurActionIsRefusedWithoutMicrophone() {
         MicWidgetController.showIdle(context)
-        context.startActivity(
-            Intent()
-                .setClassName(context.packageName, "net.jarvis.agent.widget.VoiceCaptureActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        // Запуск от чужого пакета: оболочка adb открывает activity без action.
+        shell(
+            "am start -n " + context.packageName +
+                "/net.jarvis.agent.widget.VoiceCaptureActivity",
         )
         val deadline = System.currentTimeMillis() + 30_000L
         while (System.currentTimeMillis() < deadline && captureIsRunning()) {

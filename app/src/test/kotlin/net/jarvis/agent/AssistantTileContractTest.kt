@@ -5,6 +5,7 @@ import net.jarvis.agent.widget.JarvisTileState
 import net.jarvis.agent.widget.MicWidgetState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,16 +59,17 @@ class AssistantTileContractTest {
     }
 
     @Test
-    fun captureActivityRequiresOurSignaturePermission() {
-        val permission = find("permission", "net.jarvis.agent.permission.START_VOICE_CAPTURE")
-        assertNotNull("нужно объявить разрешение запуска захвата", permission)
-        assertEquals("signature", permission!!.android("protectionLevel"))
-
+    fun captureActivityDoesNotRequireSignaturePermission() {
+        // Блок 22 (ADR-129): signature-разрешение не пускало SystemUI к роли ассистента.
+        assertNull(
+            "разрешение START_VOICE_CAPTURE больше не объявляется",
+            find("permission", "net.jarvis.agent.permission.START_VOICE_CAPTURE"),
+        )
         val activity = find("activity", "net.jarvis.agent.widget.VoiceCaptureActivity")
         assertNotNull("нужна activity голосового захвата", activity)
-        assertEquals(
-            "net.jarvis.agent.permission.START_VOICE_CAPTURE",
-            activity!!.android("permission"),
+        assertTrue(
+            "на activity не должно быть разрешения: доступ решает VoiceCaptureGate",
+            activity!!.android("permission").isEmpty(),
         )
     }
 

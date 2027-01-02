@@ -103,10 +103,9 @@ class MicWidgetContractTest {
         assertEquals("singleTop", activity.android("launchMode"))
         assertEquals("@style/Theme.Jarvis.Capture", activity.android("theme"))
         assertEquals("net.jarvis.agent.voicecapture", activity.android("taskAffinity"))
-        assertEquals(
-            "активность захвата должна требовать наше signature-разрешение (блок 21, H2)",
-            "net.jarvis.agent.permission.START_VOICE_CAPTURE",
-            activity.android("permission"),
+        assertTrue(
+            "активность захвата не должна требовать signature-разрешение (блок 22, ADR-129)",
+            activity.android("permission").isEmpty(),
         )
     }
 

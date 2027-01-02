@@ -28,8 +28,8 @@ android {
         applicationId = "net.jarvis.agent"
         minSdk = 30
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.1.3"
+        versionCode = 20
+        versionName = "1.1.4"
 
         // Instrumented-тесты блока 19: сценарий «будильник не стирает базу».
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
