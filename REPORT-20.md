@@ -80,7 +80,7 @@
 
 - `app/build.gradle.kts`: versionCode 18, versionName 1.1.2; подпись — тот же `keystore.properties` и `R:/jarvis-keys/jarvis-release.jks`.
 - APK собран на сервере сборки, перенесён в локальную копию `releases/jarvis-1.1.2.apk` (в git не хранится, игнорируется) и загружен ассетом релиза `v1.1.2`; `releases/jarvis-1.1.2.sha256` — в репозитории.
-- Тег `v1.1.2` (аннотированный, «Джарвис 1.1.2») на релизном коммите `094dec5`; пуш `main` с тегами, `main` на GitHub указывает на `094dec5`.
+- Тег `v1.1.2` (аннотированный, «Джарвис 1.1.2») на релизном коммите `094dec5`; пуш `main` с тегами — на момент публикации релиза `main` на GitHub указывал на `094dec5`, после добавления этого отчёта — на коммит с отчётом.
 - GitHub Release: https://github.com/MoonCake509/jarvis-agent/releases/tag/v1.1.2, ассет `jarvis-1.1.2.apk` (id 988367182), `digest` от GitHub — `sha256:b6e1a3169d7371b4d298a63281addf177eb7bb1ca07a251a260ff1b4aa3a8e09`.
 - Проверка после релиза: `browser_download_url` https://github.com/MoonCake509/jarvis-agent/releases/download/v1.1.2/jarvis-1.1.2.apk отдаёт `HTTP 200`, длина 67 909 170 байт, sha256 скачанного файла `b6e1a3169d7371b4d298a63281addf177eb7bb1ca07a251a260ff1b4aa3a8e09` — совпадает с релизным.
 - Этот отчёт добавлен отдельным коммитом после публикации релиза; тег `v1.1.2` остался на релизном коммите `094dec5`.
