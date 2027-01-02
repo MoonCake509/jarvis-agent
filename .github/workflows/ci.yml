@@ -113,7 +113,30 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      # Блок 21 (ADR-128): эмулятору нужно аппаратное ускорение. На раннере
+      # без /dev/kvm он не запускается вовсе — эмулятор отказывается от
+      # программной эмуляции CPU. Тогда job не падает, а честно пишет
+      # причину в сводку прогона и собирает androidTest без эмулятора.
+      - name: Аппаратное ускорение эмулятора
+        id: accel
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+            echo 'KVM доступен: эмулятор запускается'
+          else
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::нет /dev/kvm — эмулятор Android на этом раннере не запускается'
+            {
+              echo '### Инструментальные тесты не запускались'
+              echo ''
+              echo 'На раннере нет аппаратного ускорения (`/dev/kvm`), эмулятор Android не запускается.'
+              echo 'Обязательный прогон инструментальных тестов — на сервере сборки (ADR-123, ADR-128).'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Эмулятор и тесты
+        if: steps.accel.outputs.available == 'true'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -122,3 +145,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: gradle :app:connectedDebugAndroidTest --console=plain
+
+      - name: Сборка instrumented-тестов без эмулятора
+        if: steps.accel.outputs.available != 'true'
+        run: gradle :app:assembleDebugAndroidTest --console=plain
