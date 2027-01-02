@@ -382,7 +382,10 @@ def test_client_ip_without_header_falls_back_to_peer():
         ),
     )
 
-    assert web_auth.client_ip(request) == "172.18.0.2"def test_cookie_flags_over_http_and_https(app):
+    assert web_auth.client_ip(request) == "172.18.0.2"
+
+
+def test_cookie_flags_over_http_and_https(app):
     from fastapi.testclient import TestClient
 
     with TestClient(app) as http_client:
