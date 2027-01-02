@@ -30,23 +30,25 @@ private class FireScheduler : AlarmScheduler {
 }
 
 /**
- * Блок 17: после срабатывания повторяющийся будильник переставляется на
- * следующее срабатывание, разовый выключается; после перезагрузки
+ * Блок 17 и блок 20: после срабатывания повторяющийся будильник (есть дни
+ * недели) переставляется на следующее срабатывание, разовый выключается —
+ * и с датой, и «просто на время» без дней недели; после перезагрузки
  * поднимаются только включённые будильники с будущим срабатыванием.
  */
 class AlarmFiringTest {
 
     @Test
-    fun dailyRepeatingAlarmReschedulesAfterFire() = runBlocking {
+    fun everyDayAlarmReschedulesAfterFire() = runBlocking {
         val store = InMemoryLocalStore()
         val scheduler = FireScheduler()
-        val alarm = store.addAlarm(Alarm(hour = 8, minute = 25, daysMask = 0))
+        val alarm = store.addAlarm(Alarm(hour = 8, minute = 25, daysMask = 0b1111111))
 
         val result = AlarmFiring.persist(alarm.id, store, scheduler)
 
         assertTrue(result is AlarmAfterFire.Reschedule)
         assertTrue(store.alarm(alarm.id)!!.enabled)
         assertEquals(listOf(alarm.id), scheduler.scheduledAlarms.map { it.id })
+        assertEquals(0b1111111, scheduler.scheduledAlarms.single().daysMask)
         assertTrue(scheduler.cancelledAlarms.isEmpty())
     }
 
@@ -64,7 +66,7 @@ class AlarmFiringTest {
     }
 
     @Test
-    fun oneShotAlarmDisablesAfterFire() = runBlocking {
+    fun oneShotWithDateDisablesAfterFire() = runBlocking {
         val store = InMemoryLocalStore()
         val scheduler = FireScheduler()
         val alarm = store.addAlarm(Alarm(hour = 8, minute = 25, dateEpochDay = 20_000L))
@@ -75,6 +77,56 @@ class AlarmFiringTest {
         assertFalse(store.alarm(alarm.id)!!.enabled)
         assertEquals(listOf(alarm.id), scheduler.cancelledAlarms)
         assertTrue(scheduler.scheduledAlarms.isEmpty())
+    }
+
+    /** «Поставь будильник на 7 утра»: ни даты, ни дней недели — один звонок. */
+    @Test
+    fun oneShotWithoutDateDisablesAfterFire() = runBlocking {
+        val store = InMemoryLocalStore()
+        val scheduler = FireScheduler()
+        val alarm = store.addAlarm(Alarm(hour = 7, minute = 0))
+
+        val result = AlarmFiring.persist(alarm.id, store, scheduler)
+
+        assertTrue(result is AlarmAfterFire.Disable)
+        assertFalse(store.alarm(alarm.id)!!.enabled)
+        assertEquals(listOf(alarm.id), scheduler.cancelledAlarms)
+        assertTrue(scheduler.scheduledAlarms.isEmpty())
+    }
+
+    /** «Через минуту»: разовый будильник без даты не превращается в ежедневный. */
+    @Test
+    fun oneShotInAMinuteDoesNotRepeat() = runBlocking {
+        val store = InMemoryLocalStore()
+        val scheduler = FireScheduler()
+        val inAMinute = LocalDateTime.now().plusMinutes(1)
+        val alarm = store.addAlarm(Alarm(hour = inAMinute.hour, minute = inAMinute.minute))
+
+        val first = AlarmFiring.persist(alarm.id, store, scheduler)
+
+        assertTrue(first is AlarmAfterFire.Disable)
+        val stored = store.alarm(alarm.id)!!
+        assertFalse(stored.enabled)
+        assertNull(AlarmRules.nextOccurrence(stored, LocalDateTime.now()))
+        // Повторного срабатывания нет: второй вызов ничего не переставляет.
+        assertEquals(AlarmAfterFire.Ignore, AlarmFiring.persist(alarm.id, store, scheduler))
+        assertTrue(scheduler.scheduledAlarms.isEmpty())
+        assertEquals(listOf(alarm.id), scheduler.cancelledAlarms)
+    }
+
+    /** «Каждый день» после срабатывания остаётся включённым и имеет следующее срабатывание. */
+    @Test
+    fun everyDayAlarmKeepsNextOccurrence() = runBlocking {
+        val store = InMemoryLocalStore()
+        val scheduler = FireScheduler()
+        val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, daysMask = 0b1111111))
+
+        AlarmFiring.persist(alarm.id, store, scheduler)
+
+        val stored = store.alarm(alarm.id)!!
+        assertTrue(stored.enabled)
+        val now = LocalDateTime.of(2027, 1, 3, 7, 5)
+        assertEquals(LocalDateTime.of(2027, 1, 4, 7, 0), AlarmRules.nextOccurrence(stored, now))
     }
 
     @Test
@@ -93,7 +145,7 @@ class AlarmFiringTest {
     @Test
     fun bootRestoreSchedulesOnlyEnabledFutureAlarms() {
         val now = LocalDateTime.of(2026, 12, 30, 9, 0)
-        val daily = Alarm(id = 1, hour = 8, minute = 25)
+        val repeating = Alarm(id = 1, hour = 8, minute = 25, daysMask = 0b1111111)
         val evening = Alarm(id = 2, hour = 21, minute = 0)
         val disabled = Alarm(id = 3, hour = 22, minute = 0, enabled = false)
         val expiredOneShot = Alarm(
@@ -109,7 +161,7 @@ class AlarmFiringTest {
             dateEpochDay = now.toLocalDate().plusDays(2).toEpochDay(),
         )
 
-        val due = AlarmBootRestore.due(listOf(daily, evening, disabled, expiredOneShot, futureOneShot), now)
+        val due = AlarmBootRestore.due(listOf(repeating, evening, disabled, expiredOneShot, futureOneShot), now)
 
         assertEquals(listOf(1L, 2L, 5L), due.map { it.id })
     }

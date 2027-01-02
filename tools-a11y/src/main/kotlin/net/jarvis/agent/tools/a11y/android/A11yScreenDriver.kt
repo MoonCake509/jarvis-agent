@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.jarvis.agent.tools.a11y.ActionResult
 import net.jarvis.agent.tools.a11y.DumpResult
+import net.jarvis.agent.tools.a11y.LiveNode
+import net.jarvis.agent.tools.a11y.NodeMatch
 import net.jarvis.agent.tools.a11y.ScreenDriver
 import net.jarvis.agent.tools.a11y.ScreenTree
 import net.jarvis.agent.tools.a11y.UiNode
@@ -122,34 +124,52 @@ class A11yScreenDriver(context: Context) : ScreenDriver {
         }
     }
 
+    /**
+     * Живой узел для действия. У строк списка один id на все строки, поэтому
+     * сначала ищем узел, совпадающий ещё и по границам, затем — по подписи и
+     * id, и только в крайнем случае — по любому из полей, как раньше.
+     */
     private fun find(wanted: UiNode): AccessibilityNodeInfo? {
         val root = try {
             A11yBridge.service?.rootInActiveWindow
         } catch (e: Exception) {
             null
         } ?: return null
-        return search(root, wanted, 0)
+        search(root, wanted, 0, Match.BOUNDS)?.let { return it }
+        search(root, wanted, 0, Match.IDENTITY)?.let { return it }
+        return search(root, wanted, 0, Match.ANY)
     }
 
-    private fun search(node: AccessibilityNodeInfo, wanted: UiNode, depth: Int): AccessibilityNodeInfo? {
+    private enum class Match { BOUNDS, IDENTITY, ANY }
+
+    private fun search(node: AccessibilityNodeInfo, wanted: UiNode, depth: Int, mode: Match): AccessibilityNodeInfo? {
         if (depth > MAX_DEPTH) return null
-        if (matches(node, wanted)) return node
+        if (matches(node, wanted, mode)) return node
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
-            val found = search(child, wanted, depth + 1)
+            val found = search(child, wanted, depth + 1, mode)
             if (found != null) return found
         }
         return null
     }
 
-    private fun matches(node: AccessibilityNodeInfo, wanted: UiNode): Boolean {
-        val id = node.viewIdResourceName?.toString().orEmpty()
-        if (wanted.id.isNotEmpty() && id.equals(wanted.id, ignoreCase = true)) return true
-        val text = node.text?.toString().orEmpty()
-        val description = node.contentDescription?.toString().orEmpty()
-        if (wanted.text.isNotEmpty() && text.equals(wanted.text, ignoreCase = true)) return true
-        if (wanted.description.isNotEmpty() && description.equals(wanted.description, ignoreCase = true)) return true
-        return false
+    private fun matches(node: AccessibilityNodeInfo, wanted: UiNode, mode: Match): Boolean {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        val live = LiveNode(
+            id = node.viewIdResourceName?.toString().orEmpty(),
+            text = node.text?.toString()?.trim().orEmpty(),
+            description = node.contentDescription?.toString()?.trim().orEmpty(),
+            left = bounds.left,
+            top = bounds.top,
+            right = bounds.right,
+            bottom = bounds.bottom,
+        )
+        return when (mode) {
+            Match.BOUNDS -> NodeMatch.withBounds(wanted, live)
+            Match.IDENTITY -> NodeMatch.identity(wanted, live)
+            Match.ANY -> NodeMatch.any(wanted, live)
+        }
     }
 
     private fun findScrollable(node: AccessibilityNodeInfo, depth: Int = 0): AccessibilityNodeInfo? {

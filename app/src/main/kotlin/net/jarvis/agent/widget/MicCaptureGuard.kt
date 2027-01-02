@@ -18,10 +18,13 @@ object MicCaptureGuard {
         hasRecordAudioPermission: Boolean,
         microphoneAllowedByOs: Boolean,
         recognitionAvailable: Boolean,
+        /** Офлайн-распознавание (tinyasr) готово: системного движка может не быть. */
+        offlineRecognitionAvailable: Boolean = false,
     ): MicCaptureDecision = when {
         !hasRecordAudioPermission -> MicCaptureDecision.Blocked(MicCaptureBlock.NO_PERMISSION)
         !microphoneAllowedByOs -> MicCaptureDecision.Blocked(MicCaptureBlock.MIC_BLOCKED_BY_OS)
-        !recognitionAvailable -> MicCaptureDecision.Blocked(MicCaptureBlock.STT_UNAVAILABLE)
+        !recognitionAvailable && !offlineRecognitionAvailable ->
+            MicCaptureDecision.Blocked(MicCaptureBlock.STT_UNAVAILABLE)
         else -> MicCaptureDecision.Start
     }
 

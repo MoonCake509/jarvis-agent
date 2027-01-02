@@ -6,6 +6,11 @@ from pathlib import Path
 
 DEFAULT_PORT = 8150
 
+# Блок 20: кому веб-клиент верит в X-Forwarded-For. По умолчанию — только
+# петля и сеть Docker (172.16.0.0/12): напрямую к серверу из локальной сети
+# заголовок подделать нельзя.
+DEFAULT_TRUSTED_PROXIES = "127.0.0.1,::1,172.16.0.0/12"
+
 
 def _env_bool(name: str, default: bool) -> bool:
     v = os.environ.get(name)
@@ -42,6 +47,7 @@ class Settings:
     smtp_ssl: bool = True
     smtp_user: str = ""
     smtp_password: str = ""
+    trusted_proxies: str = DEFAULT_TRUSTED_PROXIES
 
     @property
     def data_dir(self) -> Path:
@@ -87,4 +93,6 @@ class Settings:
             smtp_ssl=_env_bool("JARVIS_SMTP_SSL", True),
             smtp_user=os.environ.get("JARVIS_SMTP_USER", "").strip() or imap_user,
             smtp_password=smtp_password or imap_password,
+            trusted_proxies=os.environ.get("JARVIS_TRUSTED_PROXIES", "").strip()
+            or DEFAULT_TRUSTED_PROXIES,
         )

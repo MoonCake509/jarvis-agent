@@ -13,16 +13,30 @@ sealed class AddressVerdict {
 }
 
 /**
- * Политика адресов (блок 17, ADR-084): https:// можно всегда, http:// —
- * только для приватной сети, localhost или домашнего имени. Android при
- * targetSdk 35 сам блокирует cleartext, поэтому network_security_config
- * разрешает его, а приложение пускает http:// только к домашним адресам
- * и честно отказывает остальным с сообщением «нужен https».
+ * Политика адресов (блок 17, ADR-091; блок 20, ADR-109): https:// можно всегда,
+ * http:// — только к тем хостам, которым cleartext разрешает релизная
+ * network_security_config (ADR-108): localhost, 127.0.0.1 и домашние имена
+ * *.local, *.lan, *.home.arpa. Приватные IP (192.168…, 10…, 172.16…31…) и
+ * короткие имена без точки платформа в релизной сборке блокирует, поэтому
+ * настройки их по http:// не принимают: то, что не работает, не предлагается.
+ * Совпадение списка доменов с XML проверяет AddressPolicyContractTest.
  */
 object NetworkAddress {
 
+    /**
+     * Домены, которым релизная network_security_config разрешает cleartext.
+     * Правило совпадает с платформенным: сам домен и его поддомены.
+     */
+    val CLEARTEXT_DOMAINS: List<String> =
+        listOf("localhost", "127.0.0.1", "local", "lan", "home.arpa")
+
     const val NEED_HTTPS =
-        "Нужен https://: по http:// можно только в домашней сети (192.168…, 10…, 172.16…31…, localhost)."
+        "Нужен https://: по http:// Android пускает только к localhost, 127.0.0.1 " +
+            "и домашним именам (*.local, *.lan, *.home.arpa)."
+
+    const val PRIVATE_HTTP_BLOCKED =
+        "Нужен https://: домашний адрес по http:// платформа Android блокирует. " +
+            "Укажи https:// или домашнее имя — *.local, *.lan, *.home.arpa, localhost."
 
     fun check(raw: String): AddressVerdict {
         val text = raw.trim()
@@ -39,15 +53,33 @@ object NetworkAddress {
         }
         return when (scheme) {
             "https" -> AddressVerdict.Ok
-            "http" -> if (isPrivateHost(host)) AddressVerdict.Ok else AddressVerdict.Reject(NEED_HTTPS)
-            else -> AddressVerdict.Reject("Нужен адрес с https:// (или http:// в домашней сети).")
+            "http" -> when {
+                cleartextAllowed(host) -> AddressVerdict.Ok
+                isPrivateHost(host) -> AddressVerdict.Reject(PRIVATE_HTTP_BLOCKED)
+                else -> AddressVerdict.Reject(NEED_HTTPS)
+            }
+            else -> AddressVerdict.Reject("Нужен адрес с https:// (или http:// к домашнему имени).")
         }
     }
 
     /** Пустой адрес не проверяем: поле можно очистить. */
     fun allowed(raw: String): Boolean = check(raw) !is AddressVerdict.Reject
 
-    /** Приватный ли хост: localhost, домашние имена и диапазоны частных сетей. */
+    /**
+     * Пропустит ли платформа cleartext к этому хосту: сам домен из
+     * CLEARTEXT_DOMAINS или его поддомен — так же, как domain-config в XML.
+     */
+    fun cleartextAllowed(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty()) return false
+        return CLEARTEXT_DOMAINS.any { h == it || h.endsWith("." + it) }
+    }
+
+    /**
+     * Приватный ли хост: localhost, домашние имена и диапазоны частных сетей.
+     * Нужен только для понятного сообщения: такой адрес по http:// запрещён
+     * платформой, а по https:// работает.
+     */
     fun isPrivateHost(host: String): Boolean {
         val h = host.trim().lowercase().trimEnd('.')
         if (h.isEmpty()) return false

@@ -235,7 +235,154 @@ def test_successful_login_resets_attempts(client):
         assert r.status_code == 401
 
 
-def test_cookie_flags_over_http_and_https(app):
+# ---------- Блок 20: лимит входа по реальному клиенту за прокси ----------
+
+
+def test_rate_limit_counts_real_client_behind_trusted_proxy(app):
+    """Разные X-Forwarded-For от доверенного прокси — разные счётчики."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(app, client=("172.18.0.2", 50000)) as proxy:
+        for _ in range(10):
+            r = proxy.post(
+                "/web/login",
+                data={"token": "nope"},
+                headers={"X-Forwarded-For": "203.0.113.10"},
+                follow_redirects=False,
+            )
+            assert r.status_code == 401
+        r = proxy.post(
+            "/web/login",
+            data={"token": "nope"},
+            headers={"X-Forwarded-For": "203.0.113.10"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 429
+        # Второй посетитель за тем же прокси чужими попытками не заблокирован.
+        r = proxy.post(
+            "/web/login",
+            data={"token": TOKEN},
+            headers={"X-Forwarded-For": "203.0.113.11"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+
+
+def test_rate_limit_ignores_forged_forwarded_header(app):
+    """Подделка X-Forwarded-For от недоверенного адреса новый счётчик не создаёт."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(app, client=("203.0.113.99", 50000)) as direct:
+        for i in range(10):
+            r = direct.post(
+                "/web/login",
+                data={"token": "nope"},
+                headers={"X-Forwarded-For": f"198.51.100.{i}"},
+                follow_redirects=False,
+            )
+            assert r.status_code == 401
+        r = direct.post(
+            "/web/login",
+            data={"token": "nope"},
+            headers={"X-Forwarded-For": "198.51.100.200"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 429
+        r = direct.post(
+            "/web/login",
+            data={"token": TOKEN},
+            headers={"X-Forwarded-For": "198.51.100.201"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 429
+
+
+def test_rate_limit_is_per_username(app):
+    """Ключ — (адрес, username): попытки одного имени не блокируют другое."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as c:
+        for _ in range(10):
+            c.post(
+                "/web/login",
+                data={"token": "nope", "username": "petya"},
+                follow_redirects=False,
+            )
+        r = c.post(
+            "/web/login", data={"token": "nope", "username": "petya"}, follow_redirects=False
+        )
+        assert r.status_code == 429
+        # Другой username с того же адреса — свой счётчик.
+        r = c.post(
+            "/web/login", data={"token": TOKEN, "username": "vasya"}, follow_redirects=False
+        )
+        assert r.status_code == 303
+
+
+def test_rate_limit_ceiling_stops_username_rotation(app):
+    """Потолок на адрес: смена username не обходит лимит."""
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as c:
+        for i in range(30):
+            r = c.post(
+                "/web/login",
+                data={"token": "nope", "username": f"user{i}"},
+                follow_redirects=False,
+            )
+            assert r.status_code == 401
+        r = c.post(
+            "/web/login", data={"token": TOKEN, "username": "novy"}, follow_redirects=False
+        )
+        assert r.status_code == 429
+
+
+def test_client_ip_takes_rightmost_untrusted_hop():
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="172.18.0.2"),
+        headers={"x-forwarded-for": "1.2.3.4, 203.0.113.10"},
+        app=SimpleNamespace(
+            state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies="172.16.0.0/12"))
+        ),
+    )
+
+    assert web_auth.client_ip(request) == "203.0.113.10"
+
+
+def test_client_ip_ignores_header_from_untrusted_peer():
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="203.0.113.99"),
+        headers={"x-forwarded-for": "1.2.3.4"},
+        app=SimpleNamespace(
+            state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies="172.16.0.0/12"))
+        ),
+    )
+
+    assert web_auth.client_ip(request) == "203.0.113.99"
+
+
+def test_client_ip_without_header_falls_back_to_peer():
+    from types import SimpleNamespace
+
+    from jarvis_server import web_auth
+
+    request = SimpleNamespace(
+        client=SimpleNamespace(host="172.18.0.2"),
+        headers={},
+        app=SimpleNamespace(
+            state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies="172.16.0.0/12"))
+        ),
+    )
+
+    assert web_auth.client_ip(request) == "172.18.0.2"def test_cookie_flags_over_http_and_https(app):
     from fastapi.testclient import TestClient
 
     with TestClient(app) as http_client:

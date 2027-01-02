@@ -283,6 +283,50 @@ class AssistantControllerTest {
         override fun release() = Unit
     }
 
+    /** Синтез не готов: озвучки не будет, вопрос показан текстом. */
+    private class NotReadyTts : TextToSpeech {
+        val spoken = mutableListOf<String>()
+        var callbackCalls = 0
+        var stops = 0
+
+        override val ready: Boolean = false
+
+        override fun speak(text: String) {
+            spoken += text
+        }
+
+        override fun speak(text: String, onDone: () -> Unit) {
+            callbackCalls += 1
+            spoken += text
+            onDone()
+        }
+
+        override fun stop() {
+            stops += 1
+        }
+
+        override fun release() = Unit
+    }
+
+    private fun controllerWithSettle(
+        harness: Harness,
+        tts: TextToSpeech,
+        settle: Long,
+        stt: FakeStt = FakeStt(),
+    ): AssistantController = AssistantController(
+        agent = harness.agent,
+        nlu = harness.nlu,
+        factory = harness.factory,
+        stt = stt,
+        tts = tts,
+        journal = harness.journal,
+        summary = SummaryProvider(harness.store, harness.battery, harness.clock),
+        deviceState = { DeviceState() },
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        clock = harness.clock,
+        promptShownSettleMillis = settle,
+    )
+
     private fun controllerWith(
         harness: Harness,
         tts: TextToSpeech,
@@ -321,6 +365,48 @@ class AssistantControllerTest {
 
         assertNull(controller.state.value.confirmation)
         assertEquals(listOf("+79990001122" to false), harness.dialer.calls)
+    }
+
+    @Test
+    fun countdownDoesNotStartBeforePromptIsShownWhenSpeechIsUnavailable() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 200))
+        val tts = NotReadyTts()
+        val stt = FakeStt()
+        val controller = controllerWithSettle(harness, tts, settle = 5_000L, stt = stt)
+
+        stt.emit(SttEvent.Final("Позвони маме", 1.0))
+
+        val confirmation = controller.state.value.confirmation
+        assertNotNull(confirmation)
+        assertTrue(confirmation!!.prompt.isNotBlank())
+        // Синтез не готов — озвучивать нечем, и окно открывать рано.
+        assertEquals(0, tts.callbackCalls)
+
+        Thread.sleep(400)
+
+        assertNotNull("окно не должно открыться раньше показа вопроса", controller.state.value.confirmation)
+        assertTrue(harness.dialer.calls.isEmpty())
+        assertEquals(0, tts.callbackCalls)
+
+        controller.stopVoice()
+        assertTrue(harness.dialer.calls.isEmpty())
+    }
+
+    @Test
+    fun countdownStartsAfterPromptIsShownWhenSpeechIsUnavailable() {
+        val harness = Harness(gateConfig = GateConfig(countdownMillis = 100))
+        val tts = NotReadyTts()
+        val stt = FakeStt()
+        val controller = controllerWithSettle(harness, tts, settle = 50L, stt = stt)
+
+        stt.emit(SttEvent.Final("Позвони маме", 1.0))
+        assertNotNull(controller.state.value.confirmation)
+
+        awaitConfirmationClosed(controller)
+
+        assertNull(controller.state.value.confirmation)
+        assertEquals(listOf("+79990001122" to false), harness.dialer.calls)
+        assertEquals(0, tts.callbackCalls)
     }
 
     @Test

@@ -89,10 +89,16 @@ class MicrophoneAudio(context: Context) : TinyAsrAudio {
  * Офлайн-распознавание tinyasr поверх существующего интерфейса [SpeechToText]:
  * звук читается порциями, события сессии копятся в [TinyAsrTranscript],
  * фраза выдаётся в конце записи.
+ *
+ * Блок 20, пункт 2: конец фразы определяется и без кнопки — по тишине после
+ * речи, по сигналу движка «end-of-turn» и по максимальной длине фразы
+ * ([TinyAsrEndpointing]). Раньше запись с виджета, плитки и кнопки питания
+ * не останавливалась, и команда пропадала по таймауту захвата.
  */
 class TinyAsrRecognizer(
-    private val engine: TinyAsrEngine,
+    private val engine: TinyAsrEnginePort,
     private val audio: TinyAsrAudio,
+    private val endpointing: TinyAsrEndpointing = TinyAsrEndpointing(),
 ) : SpeechToText {
 
     private val _events = MutableSharedFlow<SttEvent>(extraBufferCapacity = 32)
@@ -129,12 +135,22 @@ class TinyAsrRecognizer(
             try {
                 val chunk = maxOf(1, engine.chunkMillis * MicrophoneAudio.SAMPLE_RATE / 1000)
                 val buffer = FloatArray(chunk)
+                val tracker = TinyAsrEndpointTracker(endpointing)
                 while (running) {
                     val read = audio.read(buffer)
                     if (read <= 0) break
                     val pcm = if (read == buffer.size) buffer else buffer.copyOf(read)
-                    emitAll(transcript.accept(session.push(pcm)))
+                    val events = session.push(pcm)
+                    emitAll(transcript.accept(events))
+                    val timeout = tracker.accept(pcm, read * 1000L / MicrophoneAudio.SAMPLE_RATE)
+                    val ended = events.any { event ->
+                        event is TinyAsrEvent.EndOfTurn && event.probability > END_OF_TURN_PROBABILITY
+                    }
+                    // Сигнал движка до первого слова не считаем концом фразы:
+                    // иначе тишина в микрофоне сразу обрывала бы запись.
+                    if (timeout || (ended && (tracker.speechStarted || transcript.text.isNotBlank()))) break
                 }
+                running = false
                 if (!cancelled) {
                     emitAll(transcript.accept(session.finish()))
                     emitAll(listOf(transcript.finish(), SttEvent.EndOfSpeech))
@@ -168,5 +184,8 @@ class TinyAsrRecognizer(
 
     private companion object {
         const val DEFAULT_LANGUAGE = "ru"
+
+        /** Вероятность «end-of-turn», выше которой фраза считается законченной. */
+        const val END_OF_TURN_PROBABILITY = 0.5
     }
 }

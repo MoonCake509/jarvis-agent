@@ -75,9 +75,15 @@ sealed class ChatLookup {
 }
 
 /**
- * Разбор экрана результатов поиска WhatsApp (блок 17): чат выбирается только
- * по точному совпадению названия, а не по куску имени. Частичное совпадение —
- * повод спросить владельца, а не угадывать.
+ * Разбор экрана результатов поиска WhatsApp (блок 17; блок 20, ADR-110): чат
+ * выбирается только по точному совпадению названия, а не по куску имени.
+ *
+ * Название чата часто лежит не на самой нажимаемой строке, а внутри неё —
+ * в отдельном узле с именем, временем и последним сообщением. Узлы снимка
+ * плоские (без родителей), поэтому строка собирается по границам: подпись
+ * относится к самому маленькому нажимаемому узлу, внутри которого она лежит.
+ * Нажимается всегда строка целиком. Частичное совпадение — повод спросить
+ * владельца, а не угадывать.
  */
 object WhatsAppChats {
 
@@ -86,17 +92,17 @@ object WhatsAppChats {
     private const val MAX_OPTIONS = 5
 
     fun lookup(tree: ScreenTree, key: String): ChatLookup {
-        val rows = candidates(tree)
-        val exact = rows.filter { ChatNames.exact(it.label, key) }
+        val rows = rows(tree)
+        val exact = rows.mapNotNull { row -> row.exact(key)?.let { row to it } }
         if (exact.isNotEmpty()) {
-            if (exact.size == 1) return ChatLookup.One(exact[0].label.trim(), exact[0])
+            if (exact.size == 1) return ChatLookup.One(exact[0].second, exact[0].first.node)
             val shown = exact.take(MAX_OPTIONS)
-            return ChatLookup.Choose(shown.map { it.label.trim() }, shown)
+            return ChatLookup.Choose(shown.map { it.second }, shown.map { it.first.node })
         }
-        val partial = rows.filter { ChatNames.partial(it.label, key) }
+        val partial = rows.mapNotNull { row -> row.partial(key)?.let { row to it } }
         if (partial.isNotEmpty()) {
             val shown = distinct(partial)
-            return ChatLookup.Choose(shown.map { it.label.trim() }, shown)
+            return ChatLookup.Choose(shown.map { it.second }, shown.map { it.first.node })
         }
         return ChatLookup.None
     }
@@ -104,9 +110,10 @@ object WhatsAppChats {
     /** Строка чата с названием, которое владелец выбрал в вопросе-выборе. */
     fun byTitle(tree: ScreenTree, title: String): UiNode? {
         val wanted = title.trim()
-        val rows = candidates(tree)
-        return rows.firstOrNull { it.label.trim().equals(wanted, ignoreCase = true) }
-            ?: rows.firstOrNull { ChatNames.exact(it.label, wanted) }
+        val rows = rows(tree)
+        val same = rows.firstOrNull { row -> row.labels.any { it.equals(wanted, ignoreCase = true) } }
+        if (same != null) return same.node
+        return rows.firstOrNull { row -> row.labels.any { ChatNames.exact(it, wanted) } }?.node
     }
 
     /** Поле поиска уже показывает запрос: значит, экран результатов обновился. */
@@ -119,25 +126,73 @@ object WhatsAppChats {
         return a == b || a.contains(b) || b.contains(a)
     }
 
-    /**
-     * Подписи строк результатов: кликабельные узлы, кроме поля поиска; если
-     * кликабельных подписей нет — любые непустые подписи, кроме поля ввода.
-     */
-    private fun candidates(tree: ScreenTree): List<UiNode> {
-        val usable = tree.nodes.filter { node ->
-            node.id != SEARCH_ID && !node.editable && node.label.isNotBlank() &&
-                !node.className.contains("EditText", ignoreCase = true)
-        }
-        val clickable = usable.filter { it.clickable }
-        return if (clickable.isNotEmpty()) clickable else usable
+    /** Строка списка: нажимаемый узел и все подписи внутри него. */
+    private class Row(val node: UiNode, val labels: List<String>) {
+
+        fun exact(key: String): String? = labels.firstOrNull { ChatNames.exact(it, key) }
+
+        fun partial(key: String): String? = labels.firstOrNull { ChatNames.partial(it, key) }
     }
 
-    private fun distinct(nodes: List<UiNode>): List<UiNode> {
+    /**
+     * Строки результатов: каждая подпись привязывается к самому маленькому
+     * нажимаемому узлу, внутри которого она лежит. Кликабельных узлов нет —
+     * каждая подпись считается строкой сама по себе (как раньше).
+     */
+    private fun rows(tree: ScreenTree): List<Row> {
+        val nodes = tree.nodes
+        val usable = nodes.indices.filter { index ->
+            val node = nodes[index]
+            node.id != SEARCH_ID && !node.editable &&
+                !node.className.contains("EditText", ignoreCase = true)
+        }
+        val clickable = usable.filter { nodes[it].clickable }
+        val everyLabelIsRow = clickable.isEmpty()
+        val labels = LinkedHashMap<Int, MutableList<String>>()
+        for (index in usable) {
+            val label = nodes[index].label.trim()
+            if (label.isEmpty()) continue
+            val rowIndex = if (everyLabelIsRow) index else smallestContainer(nodes, clickable, index)
+            if (rowIndex < 0) continue
+            labels.getOrPut(rowIndex) { mutableListOf() } += label
+        }
+        return labels.map { entry -> Row(nodes[entry.key], entry.value) }
+    }
+
+    /** Самый маленький нажимаемый узел, внутри которого лежит узел (или он сам). */
+    private fun smallestContainer(nodes: List<UiNode>, clickable: List<Int>, index: Int): Int {
+        val node = nodes[index]
+        var best = -1
+        var bestArea = Long.MAX_VALUE
+        for (candidate in clickable) {
+            val container = nodes[candidate]
+            if (candidate != index && !contains(container, node)) continue
+            val area = area(container)
+            if (area < bestArea) {
+                bestArea = area
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    /** Узел целиком внутри границ контейнера и строго меньше него. */
+    private fun contains(container: UiNode, node: UiNode): Boolean {
+        if (container.right <= container.left || container.bottom <= container.top) return false
+        if (node.right <= node.left || node.bottom <= node.top) return false
+        if (node.left < container.left || node.top < container.top) return false
+        if (node.right > container.right || node.bottom > container.bottom) return false
+        return area(node) < area(container)
+    }
+
+    private fun area(node: UiNode): Long =
+        (node.right - node.left).toLong() * (node.bottom - node.top).toLong()
+
+    private fun distinct(matches: List<Pair<Row, String>>): List<Pair<Row, String>> {
         val seen = mutableSetOf<String>()
-        val out = mutableListOf<UiNode>()
-        for (node in nodes) {
-            val title = node.label.trim().lowercase()
-            if (seen.add(title)) out += node
+        val out = mutableListOf<Pair<Row, String>>()
+        for (match in matches) {
+            if (seen.add(match.second.lowercase())) out += match
             if (out.size >= MAX_OPTIONS) break
         }
         return out

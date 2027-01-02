@@ -42,7 +42,7 @@ class AppLlmSettings(
         if (provider.token.isNotBlank()) tokens.save(provider.token)
     }
 
-    /** http:// к внешнему адресу не пускаем даже из старых настроек (блок 17). */
+    /** Адрес, который платформа не пропустит, не используем даже из старых настроек (блок 20). */
     private fun provider(entry: LlmProviderEntry, saved: AppSettings): LlmProvider? {
         if (NetworkAddress.check(entry.baseUrl) is AddressVerdict.Reject) return null
         return LlmProvider(

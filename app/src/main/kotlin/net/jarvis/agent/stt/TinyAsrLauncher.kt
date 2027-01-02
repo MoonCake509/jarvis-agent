@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import net.jarvis.agent.voice.SpeechToText
 import net.jarvis.agent.voice.UnavailableSpeechToText
 import net.jarvis.agent.voice.tinyasr.MicrophoneAudio
+import net.jarvis.agent.voice.tinyasr.TinyAsrEndpointing
 import net.jarvis.agent.voice.tinyasr.TinyAsrEngine
 import net.jarvis.agent.voice.tinyasr.TinyAsrModelStore
 import net.jarvis.agent.voice.tinyasr.TinyAsrRecognizer
@@ -33,6 +34,16 @@ class TinyAsrLauncher(context: Context) {
 
     private fun libraryVersion(): Int = TinyAsrEngine.libraryVersion()
 
+    /**
+     * Готов ли офлайн-движок: библиотека подключена и модель лежит на диске.
+     * Нужен виджету, плитке и кнопке питания: без системного распознавания
+     * захват всё равно можно начинать, если офлайн-модель на месте.
+     */
+    fun ready(): Boolean {
+        if (!TinyAsrEngine.available()) return false
+        return store.readyFiles(language, libraryVersion()) != null
+    }
+
     /** Что показать в настройках. */
     fun status(): String {
         if (!TinyAsrEngine.available()) {
@@ -43,7 +54,10 @@ class TinyAsrLauncher(context: Context) {
         val files = store.readyFiles(language, version)
             ?: return head + "Модель для " + language + " не скачана: нажми «Скачать модель»."
         return head + "Модель на месте: " + files.speech.name + ", " +
-            (files.speech.length() / (1024 * 1024)) + " МиБ."
+            (files.speech.length() / (1024 * 1024)) + " МиБ. " +
+            "Фраза заканчивается сама: после речи тишина " +
+            (TinyAsrEndpointing.DEFAULT_SILENCE_TIMEOUT_MILLIS / 1000) + " с или " +
+            "максимум " + (TinyAsrEndpointing.DEFAULT_MAX_PHRASE_MILLIS / 1000) + " с."
     }
 
     /** Движок распознавания или честный отказ с причиной. */

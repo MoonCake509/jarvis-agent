@@ -68,6 +68,7 @@ class VoiceCaptureActivity : Activity() {
                 PackageManager.PERMISSION_GRANTED,
             microphoneAllowedByOs = microphoneAllowedByOs(),
             recognitionAvailable = SpeechRecognizer.isRecognitionAvailable(this),
+            offlineRecognitionAvailable = container.tinyAsr.ready(),
         )
         if (decision is MicCaptureDecision.Blocked) {
             blocked = true

@@ -25,6 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import net.jarvis.agent.core.AddressVerdict
+import net.jarvis.agent.core.NetworkAddress
 import net.jarvis.agent.settings.AppSettings
 import net.jarvis.agent.settings.SettingsUiState
 
@@ -223,13 +225,8 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (llmBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
-                item {
-                    Hint(
-                        "http:// без шифрования — только для доверенной домашней сети; " +
-                            "для внешнего адреса нужен https://.",
-                    )
-                }
+            httpHint(llmBaseUrl, "токен и запросы")?.let { text ->
+                item { Hint(text) }
             }
             item {
                 OutlinedTextField(
@@ -278,18 +275,13 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = serverBaseUrl,
                     onValueChange = { serverBaseUrl = it },
-                    label = { Text("Адрес сервера (https://; дома можно http://)") },
+                    label = { Text("Адрес сервера (https://; дома — http:// к .local или localhost)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (serverBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
-                item {
-                    Hint(
-                        "http:// работает только в домашней сети и без шифрования: " +
-                            "токен и данные идут открыто. Для внешнего адреса нужен https://.",
-                    )
-                }
+            httpHint(serverBaseUrl, "токен и данные")?.let { text ->
+                item { Hint(text) }
             }
             item {
                 OutlinedTextField(
@@ -364,18 +356,13 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = homeBaseUrl,
                     onValueChange = { homeBaseUrl = it },
-                    label = { Text("Адрес Home Assistant (https://; дома можно http://)") },
+                    label = { Text("Адрес Home Assistant (https://; дома — http:// к .local или localhost)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (homeBaseUrl.trim().startsWith("http://", ignoreCase = true)) {
-                item {
-                    Hint(
-                        "http:// работает только в домашней сети и без шифрования: " +
-                            "токен идёт открыто. Для внешнего адреса нужен https://.",
-                    )
-                }
+            httpHint(homeBaseUrl, "токен")?.let { text ->
+                item { Hint(text) }
             }
             item {
                 OutlinedTextField(
@@ -530,4 +517,18 @@ private fun Hint(text: String) {
         color = JarvisColors.Muted,
         modifier = Modifier.padding(vertical = JarvisSpace.Xs),
     )
+}
+
+/**
+ * Честная подсказка про http://: отклонённый адрес сразу получает причину,
+ * принятый — предупреждение, что трафик идёт открыто. Правило берётся из
+ * NetworkAddress, то есть совпадает с тем, что пропускает платформа.
+ */
+private fun httpHint(raw: String, what: String): String? {
+    val text = raw.trim()
+    if (!text.startsWith("http://", ignoreCase = true)) return null
+    val verdict = NetworkAddress.check(text)
+    if (verdict is AddressVerdict.Reject) return verdict.message
+    return "http:// без шифрования: " + what + " идут открыто. Android пропускает http:// " +
+        "только к localhost, 127.0.0.1 и домашним именам (*.local, *.lan, *.home.arpa)."
 }

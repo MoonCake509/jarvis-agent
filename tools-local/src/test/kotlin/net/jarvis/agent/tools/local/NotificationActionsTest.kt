@@ -311,6 +311,41 @@ class NotificationActionsTest {
         }
     }
 
+    /** Блок 20: разовый будильник после срабатывания выключен — «Отключить» не падает. */
+    @Test
+    fun disableAfterOneShotAlarmFiredIsNoOp() {
+        runBlocking {
+            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0))
+            val plan = AlarmFiring.persist(alarm.id, store, scheduler)
+
+            assertTrue(plan is AlarmAfterFire.Disable)
+            assertFalse(store.alarm(alarm.id)!!.enabled)
+
+            val result = actions.perform(NotificationAction.ALARM_DISABLE, alarm.id)
+
+            assertEquals(NotificationActionResult.NOOP, result)
+            assertFalse(store.alarm(alarm.id)!!.enabled)
+            assertEquals(1, store.alarms().size)
+        }
+    }
+
+    /** Блок 20: «Отложить 10 мин» работает и после того, как разовый будильник выключился. */
+    @Test
+    fun snoozeAfterOneShotAlarmFiredCreatesNewOneShot() {
+        runBlocking {
+            val alarm = store.addAlarm(Alarm(hour = 7, minute = 0, label = "Подъём"))
+            AlarmFiring.persist(alarm.id, store, scheduler)
+
+            val result = actions.perform(NotificationAction.ALARM_SNOOZE, alarm.id)
+
+            assertEquals(NotificationActionResult.DONE, result)
+            assertFalse("исходный будильник остаётся выключенным", store.alarm(alarm.id)!!.enabled)
+            val snoozed = scheduler.scheduledAlarms.single()
+            assertTrue(snoozed.id != alarm.id)
+            assertTrue("отложенный будильник — разовый, с датой", snoozed.dateEpochDay != null)
+        }
+    }
+
     @Test
     fun alarmSnoozeRollsBackWhenSchedulerRefuses() {
         runBlocking {

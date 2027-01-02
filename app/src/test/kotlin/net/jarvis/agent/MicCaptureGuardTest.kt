@@ -60,6 +60,28 @@ class MicCaptureGuardTest {
     }
 
     @Test
+    fun offlineRecognizerAllowsCaptureWithoutSystemOne() {
+        assertEquals(
+            MicCaptureDecision.Start,
+            MicCaptureGuard.decide(
+                hasRecordAudioPermission = true,
+                microphoneAllowedByOs = true,
+                recognitionAvailable = false,
+                offlineRecognitionAvailable = true,
+            ),
+        )
+        assertEquals(
+            MicCaptureDecision.Blocked(MicCaptureBlock.STT_UNAVAILABLE),
+            MicCaptureGuard.decide(
+                hasRecordAudioPermission = true,
+                microphoneAllowedByOs = true,
+                recognitionAvailable = false,
+                offlineRecognitionAvailable = false,
+            ),
+        )
+    }
+
+    @Test
     fun opModeAllowsRecordingUnlessIgnoredOrErrored() {
         assertTrue(MicCaptureGuard.opModeAllowsRecording(0))
         assertTrue(MicCaptureGuard.opModeAllowsRecording(3))

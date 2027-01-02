@@ -74,6 +74,8 @@ class AssistantController(
     private val scope: CoroutineScope,
     private val clock: Clock = SystemClock,
     private val fallback: FallbackRouter? = null,
+    /** Сколько ждать, пока вопрос без озвучки появится на экране (блок 20). */
+    private val promptShownSettleMillis: Long = PROMPT_SHOWN_SETTLE_MILLIS,
 ) {
 
     private val _state = MutableStateFlow(AssistantUiState())
@@ -81,6 +83,7 @@ class AssistantController(
 
     private var counter = 0L
     private var confirmationJob: Job? = null
+    private var promptJob: Job? = null
     private var clarificationJob: Job? = null
     private var lastSpoken: String? = null
 
@@ -106,6 +109,7 @@ class AssistantController(
      */
     fun startListening() {
         tts.stop()
+        promptJob?.cancel()
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         val pending = agent.pendingConfirmation()
@@ -143,6 +147,7 @@ class AssistantController(
         tts.stop()
         stt.cancel()
         session.reset()
+        promptJob?.cancel()
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         val dropped = agent.dropWaiting()
@@ -258,6 +263,7 @@ class AssistantController(
     }
 
     private fun answer(answer: ConfirmationAnswer, phrase: String) {
+        promptJob?.cancel()
         confirmationJob?.cancel()
         val pending = agent.pendingConfirmation()
         counter += 1
@@ -287,8 +293,15 @@ class AssistantController(
                     )
                 }
                 lastSpoken = reply.prompt
-                tts.speak(reply.prompt) {
-                    onPromptSpoken(utteranceId)
+                if (tts.ready) {
+                    tts.speak(reply.prompt) {
+                        onPromptSpoken(utteranceId)
+                    }
+                } else {
+                    // Синтез не готов (блок 20): озвучки не будет, вопрос уже
+                    // показан текстом — отсчёт начнётся после того, как он
+                    // появится на экране.
+                    onPromptShown(utteranceId)
                 }
             }
             is AgentReply.Done -> show(reply.message, reply.undoAvailable)
@@ -314,20 +327,36 @@ class AssistantController(
      * командой) ничего не делает.
      */
     private fun onPromptSpoken(utteranceId: String) {
-        scope.launch {
-            val deadline = agent.confirmationPromptFinished(utteranceId) ?: return@launch
-            val current = agent.pendingConfirmation() ?: return@launch
-            if (current.intent.utteranceId != utteranceId) return@launch
-            _state.update { state ->
-                val ui = state.confirmation
-                if (ui != null && ui.utteranceId == utteranceId) {
-                    state.copy(confirmation = ui.copy(deadlineMillis = deadline))
-                } else {
-                    state
-                }
-            }
-            scheduleConfirmation(utteranceId, deadline)
+        promptJob?.cancel()
+        promptJob = scope.launch { startConfirmationWindow(utteranceId) }
+    }
+
+    /**
+     * Синтез не готов: вопрос показан текстом. Отсчёт не стартует раньше, чем
+     * вопрос появится на экране — ждём кадр и только потом открываем окно.
+     */
+    private fun onPromptShown(utteranceId: String) {
+        promptJob?.cancel()
+        promptJob = scope.launch {
+            delay(promptShownSettleMillis)
+            startConfirmationWindow(utteranceId)
         }
+    }
+
+    /** Открыть окно подтверждения: дедлайн считается от этого момента. */
+    private suspend fun startConfirmationWindow(utteranceId: String) {
+        val deadline = agent.confirmationPromptFinished(utteranceId) ?: return
+        val current = agent.pendingConfirmation() ?: return
+        if (current.intent.utteranceId != utteranceId) return
+        _state.update { state ->
+            val ui = state.confirmation
+            if (ui != null && ui.utteranceId == utteranceId) {
+                state.copy(confirmation = ui.copy(deadlineMillis = deadline))
+            } else {
+                state
+            }
+        }
+        scheduleConfirmation(utteranceId, deadline)
     }
 
     /**
@@ -364,6 +393,7 @@ class AssistantController(
         undoAvailable: Boolean = false,
         exactAlarmPermissionNeeded: Boolean = false,
     ) {
+        promptJob?.cancel()
         confirmationJob?.cancel()
         clarificationJob?.cancel()
         _state.update {
@@ -408,5 +438,8 @@ class AssistantController(
         const val JOURNAL_LIMIT = 50
         const val MAX_SPOKEN_CHARS = 900
         const val CANCELLED_MESSAGE = "Отменил. Ничего не делаю."
+
+        /** Пауза перед открытием окна, когда вопрос не озвучен: кадр успевает нарисоваться. */
+        const val PROMPT_SHOWN_SETTLE_MILLIS = 250L
     }
 }

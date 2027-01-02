@@ -15,14 +15,20 @@ sealed class AlarmAfterFire {
 }
 
 /**
- * Правила после срабатывания будильника (блок 17): повторяющийся
- * переставляется на следующее срабатывание, разовый выключается.
+ * Правила после срабатывания будильника (блок 17, уточнено в блоке 20):
+ * повторяющийся переставляется на следующее срабатывание, разовый выключается.
+ *
+ * Повторяющийся — только будильник с днями недели (`daysMask != 0`:
+ * «каждый день» — 0b1111111, «по будням» — 0b0011111). Разовый — будильник
+ * с датой и будильник «просто на время» без дней недели («на 7 утра»,
+ * «через минуту»): он звонит один раз и выключается.
  */
 object AlarmFiring {
 
     fun afterFire(alarm: Alarm?): AlarmAfterFire = when {
         alarm == null || !alarm.enabled -> AlarmAfterFire.Ignore
-        alarm.dateEpochDay == null -> AlarmAfterFire.Reschedule(alarm)
+        alarm.dateEpochDay != null -> AlarmAfterFire.Disable(alarm.copy(enabled = false))
+        alarm.daysMask != 0 -> AlarmAfterFire.Reschedule(alarm)
         else -> AlarmAfterFire.Disable(alarm.copy(enabled = false))
     }
 

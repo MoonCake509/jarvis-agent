@@ -109,10 +109,10 @@ class SettingsControllerTest {
         assertFalse(store.load().strictMode)
     }
 
-    // --- Блок 17: http:// только в домашней сети, для внешних адресов нужен https ---
+    // --- Блок 20: http:// только к тому, что пропускает платформа; остальному нужен https ---
 
     @Test
-    fun serverAcceptsHttpsAndPrivateHttp() {
+    fun serverAcceptsHttpsAndHomeNamesOverHttp() {
         val store = InMemorySettingsStore()
         val tokens = InMemoryTokenStore()
         val harness = Harness()
@@ -123,10 +123,55 @@ class SettingsControllerTest {
 
         assertTrue(settings.saveServer("https://jarvis.example.com", "tok"))
         assertEquals("https://jarvis.example.com", store.load().serverBaseUrl)
-        assertTrue(settings.saveServer("http://192.168.1.10:8150", ""))
-        assertEquals("http://192.168.1.10:8150", store.load().serverBaseUrl)
+        assertTrue(settings.saveServer("http://localhost:8150", ""))
+        assertEquals("http://localhost:8150", store.load().serverBaseUrl)
+        assertTrue(settings.saveServer("http://jarvis.local:8150", ""))
+        assertEquals("http://jarvis.local:8150", store.load().serverBaseUrl)
         assertEquals("", settings.state().serverError)
         assertEquals("tok", tokens.token())
+    }
+
+    @Test
+    fun privateIpAndShortNameOverHttpAreRejectedWithPlatformReason() {
+        val store = InMemorySettingsStore()
+        val serverTokens = InMemoryTokenStore()
+        val homeTokens = InMemoryTokenStore()
+        val harness = Harness()
+        val settings = SettingsController(
+            store, FakeVoiceSettings(), harness.gateConfig, harness.registry,
+            serverTokens = serverTokens, homeTokens = homeTokens,
+        )
+
+        assertFalse(settings.saveServer("http://192.168.1.10:8150", "secret"))
+        assertNull(store.load().serverBaseUrl)
+        assertNull(serverTokens.token())
+        assertTrue(settings.state().serverError.contains("Нужен https"))
+        assertTrue(settings.state().serverError.contains("платформа"))
+
+        assertFalse(settings.saveHome("http://10.0.0.5:8123", "secret"))
+        assertNull(store.load().homeBaseUrl)
+        assertNull(homeTokens.token())
+        assertTrue(settings.state().homeError.contains("Нужен https"))
+
+        assertFalse(settings.saveServer("http://homeassistant:8150", "secret"))
+        assertNull(store.load().serverBaseUrl)
+    }
+
+    @Test
+    fun savedBlockedAddressIsReportedAsNotConfigured() {
+        val store = InMemorySettingsStore(AppSettings(serverBaseUrl = "http://192.168.1.10:8150"))
+        val tokens = InMemoryTokenStore()
+        tokens.save("secret")
+        val harness = Harness()
+        val settings = SettingsController(
+            store, FakeVoiceSettings(), harness.gateConfig, harness.registry,
+            serverTokens = tokens,
+        )
+
+        val state = settings.state()
+
+        assertFalse(state.serverConfigured)
+        assertTrue(state.serverError.contains("Нужен https"))
     }
 
     @Test
@@ -161,7 +206,7 @@ class SettingsControllerTest {
     }
 
     @Test
-    fun homeAcceptsPrivateHttpAndLocalName() {
+    fun homeAcceptsLocalNamesOverHttp() {
         val store = InMemorySettingsStore()
         val homeTokens = InMemoryTokenStore()
         val harness = Harness()
@@ -172,13 +217,13 @@ class SettingsControllerTest {
 
         assertTrue(settings.saveHome("http://homeassistant.local:8123", "tok"))
         assertEquals("http://homeassistant.local:8123", store.load().homeBaseUrl)
-        assertTrue(settings.saveHome("http://10.0.0.5:8123", ""))
-        assertEquals("http://10.0.0.5:8123", store.load().homeBaseUrl)
+        assertTrue(settings.saveHome("http://127.0.0.1:8123", ""))
+        assertEquals("http://127.0.0.1:8123", store.load().homeBaseUrl)
         assertEquals("", settings.state().homeError)
     }
 
     @Test
-    fun appServerSettingsIgnorePublicHttp() {
+    fun appServerSettingsIgnoreAddressesThePlatformBlocks() {
         val store = InMemorySettingsStore(AppSettings(serverBaseUrl = "http://example.com:8150"))
         val tokens = InMemoryTokenStore()
         tokens.save("secret")
@@ -186,7 +231,10 @@ class SettingsControllerTest {
         assertNull(AppServerSettings(store, tokens).endpoint())
 
         store.save(store.load().copy(serverBaseUrl = "http://192.168.1.10:8150"))
-        assertEquals("http://192.168.1.10:8150", AppServerSettings(store, tokens).endpoint()!!.baseUrl)
+        assertNull(AppServerSettings(store, tokens).endpoint())
+
+        store.save(store.load().copy(serverBaseUrl = "http://localhost:8150"))
+        assertEquals("http://localhost:8150", AppServerSettings(store, tokens).endpoint()!!.baseUrl)
     }
 
     @Test

@@ -25,6 +25,8 @@ services:
       JARVIS_SMTP_USER: "${JARVIS_SMTP_USER:-}"
       JARVIS_SMTP_PASSWORD: "${JARVIS_SMTP_PASSWORD:-}"
       JARVIS_PDF_FONT: "${JARVIS_PDF_FONT:-}"
+      # Блок 20: сеть Docker, от которой веб-клиент верит X-Forwarded-For (его добавляет Caddy).
+      JARVIS_TRUSTED_PROXIES: "${JARVIS_TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}"
     volumes:
       - jarvis-data:/data
     expose:

@@ -19,7 +19,7 @@ data class AppSettings(
     val llmTimeoutMillis: Long = DEFAULT_LLM_TIMEOUT_MILLIS,
     val telegramApiId: String? = null,
     val telegramApiHash: String? = null,
-    /** Адрес сервера Jarvis, например http://192.168.1.10:8150. */
+    /** Адрес сервера Jarvis, например https://jarvis.example.com или http://jarvis.local:8150. */
     val serverBaseUrl: String? = null,
     /** Файл выписки банка, который владелец выбрал в настройках. */
     val statementUri: String? = null,
@@ -27,7 +27,7 @@ data class AppSettings(
     val syncEnabled: Boolean = false,
     /** Интервал фоновой синхронизации в минутах: WorkManager не запускает задачи чаще 15 минут. */
     val syncIntervalMinutes: Int = DEFAULT_SYNC_INTERVAL_MINUTES,
-    /** Адрес Home Assistant, например http://192.168.1.20:8123. */
+    /** Адрес Home Assistant, например https://ha.example.com или http://homeassistant.local:8123. */
     val homeBaseUrl: String? = null,
     /** Тихие часы: проактивные уведомления не показываются. */
     val quietEnabled: Boolean = true,

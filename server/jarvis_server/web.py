@@ -82,19 +82,23 @@ async def web_login(request: Request, settings=Depends(get_settings)):
     content_type = (request.headers.get("content-type") or "").lower()
     raw = await request.body()
     token = None
+    username = ""
     is_json = "application/json" in content_type
     if is_json:
         try:
             data = json.loads(raw.decode("utf-8") or "{}")
             if isinstance(data, dict):
                 token = data.get("token")
+                raw_user = data.get("username")
+                username = str(raw_user).strip() if raw_user is not None else ""
         except (ValueError, UnicodeDecodeError):
             token = None
     else:
         form = parse_qs(raw.decode("utf-8", errors="replace"))
         token = (form.get("token") or [None])[0]
+        username = ((form.get("username") or [""])[0] or "").strip()
     value = str(token).strip() if token is not None else ""
-    retry_after = login_retry_after(request)
+    retry_after = login_retry_after(request, username)
     if retry_after > 0:
         message = "Слишком много попыток входа. Повторите позже."
         if is_json:
@@ -106,11 +110,11 @@ async def web_login(request: Request, settings=Depends(get_settings)):
         resp429.headers["Retry-After"] = str(retry_after)
         return resp429
     if not value or not constant_time_equal(value, settings.token):
-        register_failed_login(request)
+        register_failed_login(request, username)
         if is_json:
             return JSONResponse(status_code=401, content=error_body("unauthorized", "Неверный токен"))
         return _login_page_with_error("Неверный токен")
-    reset_login_attempts(request)
+    reset_login_attempts(request, username)
     sid = create_session(request)
     if is_json:
         resp: Response = JSONResponse({"ok": True})

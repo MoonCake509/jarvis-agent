@@ -83,14 +83,18 @@ class Stage4PortsTest {
 
         assertNull(settings.endpoint())
 
-        store.save(store.load().copy(serverBaseUrl = "http://192.168.1.10:8150"))
+        store.save(store.load().copy(serverBaseUrl = "https://jarvis.example.com"))
         assertNull(settings.endpoint())
 
         tokens.save("secret")
         val endpoint = settings.endpoint()
         assertNotNull(endpoint)
-        assertEquals("http://192.168.1.10:8150", endpoint!!.baseUrl)
+        assertEquals("https://jarvis.example.com", endpoint!!.baseUrl)
         assertEquals("secret", endpoint.token)
+
+        // Блок 20: приватный IP по http:// платформа не пропускает — адрес не используется.
+        store.save(store.load().copy(serverBaseUrl = "http://192.168.1.10:8150"))
+        assertNull(settings.endpoint())
     }
 
     @Test
@@ -113,11 +117,11 @@ class Stage4PortsTest {
 
         assertFalse(controller.state().serverConfigured)
 
-        controller.saveServer("  http://10.0.0.2:8150  ", "  token-1  ")
+        controller.saveServer("  https://jarvis.example.com  ", "  token-1  ")
         controller.setStatementUri("content://statement")
 
         val state = controller.state()
-        assertEquals("http://10.0.0.2:8150", state.serverBaseUrl)
+        assertEquals("https://jarvis.example.com", state.serverBaseUrl)
         assertTrue(state.serverTokenSaved)
         assertTrue(state.serverConfigured)
         assertEquals("content://statement", state.statementUri)
@@ -132,11 +136,11 @@ class Stage4PortsTest {
         val serverTokens = InMemoryTokenStore()
         val controller = SettingsController(store, FakeVoiceSettings(), harness.gateConfig, harness.registry, null, serverTokens)
 
-        controller.saveServer("http://10.0.0.2:8150", "token-1")
-        controller.saveServer("http://10.0.0.3:8150", "")
+        controller.saveServer("https://a.example.com", "token-1")
+        controller.saveServer("https://b.example.com", "")
 
         assertEquals("token-1", serverTokens.token())
-        assertEquals("http://10.0.0.3:8150", controller.state().serverBaseUrl)
+        assertEquals("https://b.example.com", controller.state().serverBaseUrl)
     }
 
     @Test

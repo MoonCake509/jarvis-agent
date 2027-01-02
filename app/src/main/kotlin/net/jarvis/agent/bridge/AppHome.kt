@@ -44,7 +44,7 @@ class AppHomeTransport(
         val url = settings.baseUrl()?.trim().orEmpty()
         val token = settings.token()?.trim().orEmpty()
         if (url.isEmpty() || token.isEmpty()) return null
-        // http:// к внешнему адресу не пускаем даже из старых настроек (блок 17).
+        // Адрес, который платформа не пропустит, не используем даже из старых настроек (блок 20).
         if (NetworkAddress.check(url) is AddressVerdict.Reject) return null
         return HttpHomeTransport(url, token, timeoutMillis)
     }

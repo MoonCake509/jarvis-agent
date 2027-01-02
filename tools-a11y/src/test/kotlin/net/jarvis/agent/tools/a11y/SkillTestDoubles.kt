@@ -22,6 +22,10 @@ fun uiNode(
 fun screenTree(packageName: String, appLabel: String, vararg nodes: UiNode): ScreenTree =
     ScreenTree(packageName, appLabel, nodes.toList())
 
+/** Ключ границ узла: по нему двойник различает строки списка с одинаковым id. */
+fun boundsKey(node: UiNode): String =
+    node.left.toString() + "," + node.top + "," + node.right + "," + node.bottom
+
 /** Пауза без ожидания: сдвигает часы, чтобы тайм-ауты навыка были настоящими. */
 class FakeSleeper(private val clock: FixedClock) : Sleeper {
 
@@ -45,6 +49,8 @@ class ScriptedDriver(
     private val onLongClickById: Map<String, ScreenTree> = emptyMap(),
     private val onBack: ScreenTree? = null,
     private val onScroll: ScreenTree? = null,
+    /** Экраны по границам узла: строки списка с одинаковым id различаются только ими. */
+    private val onClickByBounds: Map<String, ScreenTree> = emptyMap(),
 ) : ScreenDriver {
 
     var current: ScreenTree = start
@@ -59,6 +65,7 @@ class ScriptedDriver(
     var onDump: (() -> Unit)? = null
     val failOnce: MutableSet<String> = mutableSetOf()
     val actions: MutableList<String> = mutableListOf()
+    val clicked: MutableList<UiNode> = mutableListOf()
     val typed: MutableList<Pair<String, String>> = mutableListOf()
     val opened: MutableList<String> = mutableListOf()
     var dumps: Int = 0
@@ -74,9 +81,13 @@ class ScriptedDriver(
     override suspend fun click(node: UiNode): ActionResult {
         val key = if (node.id.isNotEmpty()) node.id else node.text
         actions += "click:" + key
+        clicked += node
         if (failOnce.remove(key)) return ActionResult.NotFound
         if (clickResult !is ActionResult.Done) return clickResult
-        val next = onClickById[node.id] ?: onClickByText[node.text] ?: onClickByText[node.label]
+        val next = onClickByBounds[boundsKey(node)]
+            ?: onClickById[node.id]
+            ?: onClickByText[node.text]
+            ?: onClickByText[node.label]
         if (next != null) current = next
         return ActionResult.Done
     }

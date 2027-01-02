@@ -21,7 +21,7 @@ class AppServerSettings(
         val baseUrl = store.load().serverBaseUrl?.trim().orEmpty()
         val token = tokens.token()?.trim().orEmpty()
         if (baseUrl.isEmpty() || token.isEmpty()) return null
-        // http:// к внешнему адресу не пускаем даже из старых настроек (блок 17).
+        // Адрес, который платформа не пропустит, не используем даже из старых настроек (блок 20).
         if (NetworkAddress.check(baseUrl) is AddressVerdict.Reject) return null
         return ServerEndpoint(baseUrl = baseUrl, token = token)
     }

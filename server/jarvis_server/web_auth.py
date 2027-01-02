@@ -1,18 +1,33 @@
 """Сессии веб-клиента: серверное хранилище случайных идентификаторов в памяти процесса.
 
-Блок 19: попытки входа ограничены — 10 неудачных попыток за 5 минут с одного
-адреса, дальше 429 с Retry-After. Успешный вход сбрасывает счётчик.
+Блок 19: попытки входа ограничены — 10 неудачных попыток за 5 минут, дальше
+429 с Retry-After. Успешный вход сбрасывает счётчик.
+
+Блок 20: лимит считается по реальному клиенту, а не по адресу прокси. За
+прокси (Caddy в Docker) все посетители приходят с одного адреса, и десять
+чужих попыток закрывали бы вход владельцу. Адрес берётся из X-Forwarded-For
+только если запрос пришёл от доверенного прокси, и только справа налево —
+подделанные значения игнорируются. Ключ счётчика — (адрес клиента, username);
+кроме того, на один адрес есть общий потолок, чтобы смена username не обходила
+лимит.
 """
 
 import hashlib
+import ipaddress
 import secrets
 import time
+
+from .config import DEFAULT_TRUSTED_PROXIES
 
 SESSION_COOKIE = "jarvis_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600
 
 LOGIN_ATTEMPTS = 10
 LOGIN_WINDOW_SECONDS = 300
+# Потолок на один адрес: username приходит от клиента, и без потолка его
+# смена обходила бы лимит. При входе только по токену username пустой, и
+# счётчики совпадают — поведение прежнее (10 попыток на адрес).
+IP_ATTEMPTS = 30
 
 
 def ensure_sessions(app) -> dict:
@@ -58,7 +73,7 @@ def has_valid_session(request) -> bool:
     return True
 
 
-# ---------- ограничение попыток входа (блок 19) ----------
+# ---------- ограничение попыток входа (блок 19, блок 20) ----------
 
 
 def ensure_attempts(app) -> dict:
@@ -69,37 +84,108 @@ def ensure_attempts(app) -> dict:
     return attempts
 
 
-def _attempt_key(request) -> str:
-    """Веб-клиент входит только по токену, логина нет: ключ — адрес клиента."""
+def parse_trusted_proxies(raw: str) -> list:
+    """Сети, от которых можно верить X-Forwarded-For: адреса и CIDR через запятую."""
+    nets = []
+    for part in str(raw or "").replace(";", ",").replace(" ", ",").split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _trusted_networks(request) -> list:
+    app = getattr(request, "app", None)
+    settings = getattr(getattr(app, "state", None), "settings", None)
+    raw = getattr(settings, "trusted_proxies", None)
+    return parse_trusted_proxies(raw if raw else DEFAULT_TRUSTED_PROXIES)
+
+
+def _is_trusted(host: str, nets: list) -> bool:
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(address in net for net in nets)
+
+
+def client_ip(request) -> str:
+    """Адрес реального клиента (блок 20).
+
+    X-Forwarded-For читается только от доверенного прокси и только справа
+    налево: правый элемент добавил наш прокси, всё, что левее, мог прислать
+    кто угодно. Без доверенного прокси — адрес соединения.
+    """
     client = getattr(request, "client", None)
-    return getattr(client, "host", None) or "unknown"
+    peer = getattr(client, "host", None) or "unknown"
+    nets = _trusted_networks(request)
+    if not _is_trusted(peer, nets):
+        return peer
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    chain = [item.strip() for item in forwarded.split(",") if item.strip()]
+    for candidate in reversed(chain):
+        if not _is_trusted(candidate, nets):
+            return candidate
+    return peer
 
 
-def _window(request) -> list:
-    attempts = ensure_attempts(request.app)
+def _norm_username(username: str) -> str:
+    return str(username or "").strip().lower()
+
+
+def _window(attempts: dict, key) -> list:
     now = time.time()
-    key = _attempt_key(request)
     window = [t for t in attempts.get(key, []) if now - t < LOGIN_WINDOW_SECONDS]
     attempts[key] = window
     return window
 
 
-def login_retry_after(request) -> int:
-    """Сколько секунд ждать до следующей попытки; 0 — пробовать можно."""
-    window = _window(request)
-    if len(window) < LOGIN_ATTEMPTS:
+def _retry_after(window: list, limit: int) -> int:
+    if len(window) < limit:
         return 0
     oldest = min(window)
     return max(1, int(LOGIN_WINDOW_SECONDS - (time.time() - oldest)) + 1)
 
 
-def register_failed_login(request) -> None:
+def _prune(attempts: dict, now: float) -> None:
+    stale = [
+        key
+        for key, window in attempts.items()
+        if not window or now - max(window) >= LOGIN_WINDOW_SECONDS
+    ]
+    for key in stale:
+        attempts.pop(key, None)
+
+
+def login_retry_after(request, username: str = "") -> int:
+    """Сколько секунд ждать до следующей попытки; 0 — пробовать можно."""
     attempts = ensure_attempts(request.app)
-    key = _attempt_key(request)
-    window = _window(request)
-    window.append(time.time())
-    attempts[key] = window
+    ip = client_ip(request)
+    return max(
+        _retry_after(_window(attempts, (ip, _norm_username(username))), LOGIN_ATTEMPTS),
+        _retry_after(_window(attempts, (ip, None)), IP_ATTEMPTS),
+    )
 
 
-def reset_login_attempts(request) -> None:
-    ensure_attempts(request.app).pop(_attempt_key(request), None)
+def register_failed_login(request, username: str = "") -> None:
+    attempts = ensure_attempts(request.app)
+    ip = client_ip(request)
+    now = time.time()
+    for key in ((ip, _norm_username(username)), (ip, None)):
+        window = _window(attempts, key)
+        window.append(now)
+        attempts[key] = window
+    _prune(attempts, now)
+
+
+def reset_login_attempts(request, username: str = "") -> None:
+    attempts = ensure_attempts(request.app)
+    ip = client_ip(request)
+    attempts.pop((ip, _norm_username(username)), None)
+    attempts.pop((ip, None), None)

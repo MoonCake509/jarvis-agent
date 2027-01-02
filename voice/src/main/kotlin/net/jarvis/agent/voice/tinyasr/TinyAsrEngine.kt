@@ -1,20 +1,34 @@
 package net.jarvis.agent.voice.tinyasr
 
+/** Сессия распознавания: push порции звука и finish в конце. */
+interface TinyAsrSessionPort {
+    fun push(pcm: FloatArray): List<TinyAsrEvent>
+    fun finish(): List<TinyAsrEvent>
+    fun close()
+}
+
+/** Загруженные модели: длина порции звука и сессия на одном языке. */
+interface TinyAsrEnginePort {
+    val chunkMillis: Int
+    fun session(language: String): TinyAsrSessionPort?
+    fun error(): String
+}
+
 /** Загруженные модели tinyasr: дескриптор, языки файла и длина порции звука. */
 class TinyAsrEngine private constructor(
     private val handle: Long,
     val languages: List<String>,
-    val chunkMillis: Int,
-) {
+    override val chunkMillis: Int,
+) : TinyAsrEnginePort {
 
     @Volatile
     private var lastError: String = ""
 
     /** Причина последнего отказа (пусто — отказа не было). */
-    fun error(): String = lastError
+    override fun error(): String = lastError
 
     /** Сессия распознавания на одном языке; null — отказ, причина в [error]. */
-    fun session(language: String): TinyAsrSession? {
+    override fun session(language: String): TinyAsrSessionPort? {
         val errors = arrayOf("")
         val session = TinyAsrNative.sessionNew(handle, language, 0, false, errors)
         if (session == 0L) {
@@ -62,19 +76,19 @@ class TinyAsrEngine private constructor(
 }
 
 /** Сессия распознавания: push порции звука и finish в конце. */
-class TinyAsrSession internal constructor(private val handle: Long) {
+class TinyAsrSession internal constructor(private val handle: Long) : TinyAsrSessionPort {
 
-    fun push(pcm: FloatArray): List<TinyAsrEvent> {
+    override fun push(pcm: FloatArray): List<TinyAsrEvent> {
         val json = TinyAsrNative.sessionPush(handle, pcm) ?: return emptyList()
         return TinyAsrEvents.parse(String(json, Charsets.UTF_8))
     }
 
-    fun finish(): List<TinyAsrEvent> {
+    override fun finish(): List<TinyAsrEvent> {
         val json = TinyAsrNative.sessionFinish(handle) ?: return emptyList()
         return TinyAsrEvents.parse(String(json, Charsets.UTF_8))
     }
 
-    fun close() {
+    override fun close() {
         TinyAsrNative.sessionFree(handle)
     }
 }

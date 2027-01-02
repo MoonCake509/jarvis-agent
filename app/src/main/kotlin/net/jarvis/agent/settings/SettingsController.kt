@@ -119,21 +119,26 @@ class SettingsController(
             llmModel = provider?.model.orEmpty(),
             llmTokenSaved = tokenSaved,
             llmConfigured = provider != null && provider.baseUrl.isNotBlank() &&
-                provider.model.isNotBlank() && tokenSaved,
-            llmError = lastLlmError,
+                provider.model.isNotBlank() && tokenSaved &&
+                NetworkAddress.check(provider.baseUrl) !is AddressVerdict.Reject,
+            llmError = lastLlmError.ifEmpty {
+                provider?.baseUrl?.let { addressRejection(it) }.orEmpty()
+            },
             telegramApiId = saved.telegramApiId.orEmpty(),
             serverBaseUrl = serverBaseUrl,
             serverTokenSaved = serverTokenSaved,
-            serverConfigured = serverBaseUrl.isNotBlank() && serverTokenSaved,
-            serverError = lastServerError,
+            serverConfigured = serverBaseUrl.isNotBlank() && serverTokenSaved &&
+                NetworkAddress.check(serverBaseUrl) !is AddressVerdict.Reject,
+            serverError = lastServerError.ifEmpty { addressRejection(serverBaseUrl).orEmpty() },
             statementUri = saved.statementUri,
             syncEnabled = saved.syncEnabled,
             syncIntervalMinutes = saved.syncIntervalMinutes,
             syncStatus = syncStatus?.summary().orEmpty(),
             homeBaseUrl = homeBaseUrl,
             homeTokenSaved = homeTokenSaved,
-            homeConfigured = homeBaseUrl.isNotBlank() && homeTokenSaved,
-            homeError = lastHomeError,
+            homeConfigured = homeBaseUrl.isNotBlank() && homeTokenSaved &&
+                NetworkAddress.check(homeBaseUrl) !is AddressVerdict.Reject,
+            homeError = lastHomeError.ifEmpty { addressRejection(homeBaseUrl).orEmpty() },
             quietEnabled = saved.quietEnabled,
             quietFromHour = saved.quietFromHour,
             quietToHour = saved.quietToHour,

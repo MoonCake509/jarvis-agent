@@ -53,6 +53,7 @@ sudo systemctl enable --now jarvis-server
 | `JARVIS_BACKUP_KEY` | — | ключ шифрования резервных копий (ADR-085) |
 | `JARVIS_IMAP_*`, `JARVIS_SMTP_*` | — | почта; без них `/mail/*` отвечает 503 |
 | `JARVIS_PDF_FONT` | — | TTF-шрифт для PDF; иначе ищутся Arial/DejaVuSans |
+| `JARVIS_TRUSTED_PROXIES` | `127.0.0.1,::1,172.16.0.0/12` | сети, от которых веб-клиент верит `X-Forwarded-For` (блок 20): Caddy добавляет заголовок сам, и лимит входа считается по реальному посетителю, а не по адресу прокси |
 
 ## Проверка после запуска
 
