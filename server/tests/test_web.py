@@ -238,11 +238,29 @@ def test_successful_login_resets_attempts(client):
 # ---------- Блок 20: лимит входа по реальному клиенту за прокси ----------
 
 
+class _PeerOverride:
+    """ASGI-обёртка: подменяет адрес соединения (scope["client"]).
+
+    Установленный Starlette TestClient не принимает параметр client=, поэтому
+    адрес, с которого пришёл запрос, задаётся на уровне ASGI.
+    """
+
+    def __init__(self, app, client):
+        self.app = app
+        self.client = client
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            scope = dict(scope)
+            scope["client"] = self.client
+        await self.app(scope, receive, send)
+
+
 def test_rate_limit_counts_real_client_behind_trusted_proxy(app):
     """Разные X-Forwarded-For от доверенного прокси — разные счётчики."""
     from fastapi.testclient import TestClient
 
-    with TestClient(app, client=("172.18.0.2", 50000)) as proxy:
+    with TestClient(_PeerOverride(app, ("172.18.0.2", 50000))) as proxy:
         for _ in range(10):
             r = proxy.post(
                 "/web/login",
@@ -272,7 +290,7 @@ def test_rate_limit_ignores_forged_forwarded_header(app):
     """Подделка X-Forwarded-For от недоверенного адреса новый счётчик не создаёт."""
     from fastapi.testclient import TestClient
 
-    with TestClient(app, client=("203.0.113.99", 50000)) as direct:
+    with TestClient(_PeerOverride(app, ("203.0.113.99", 50000))) as direct:
         for i in range(10):
             r = direct.post(
                 "/web/login",
